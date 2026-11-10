@@ -31,7 +31,9 @@
     "verify": "node scripts/verify.mjs",
     "diff": "node bin/codex-purge.js --diff",
     "compat": "node scripts/compat-scan.mjs",
-    "regressions": "node scripts/regressions.mjs"
+    "regressions": "node scripts/regressions.mjs",
+    "revert-semantics": "node scripts/revert-semantics.mjs",
+    "test": "node scripts/selftest.mjs && node scripts/regressions.mjs && node scripts/revert-semantics.mjs"
   },
   "engines": {
     "node": ">=18"
