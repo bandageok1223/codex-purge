@@ -11,6 +11,9 @@ import * as paths from "../lib/paths.js";
 import * as verify from "../lib/verify.js";
 import * as binary from "../lib/binary.js";
 import * as badge from "../lib/badge.js";
+import * as surfaces from "../lib/surfaces.js";
+import * as reapply from "../lib/reapply.js";
+import * as state from "../lib/state.js";
 
 const MODES = [
   "--status",
@@ -23,6 +26,9 @@ const MODES = [
   "--binary-patch",
   "--binary-revert",
   "--badge",
+  "--check",
+  "--reapply",
+  "--watch",
   "--edit",
   "--swap",
   "--prompts",
@@ -57,6 +63,9 @@ function printHelp() {
   codex-purge --binary-patch --force 等长覆写二进制里的内置提示词（需备份+自检）
   codex-purge --binary-revert        从 .bak 还原原生二进制
   codex-purge --badge [--out f.svg]  生成状态卡（贴 README 用）
+  codex-purge --check                体检：指令层/profile/受管块/shim/二进制补丁 有没有漂移
+  codex-purge --reapply              自愈：按体检结果重新应用（不动你主动改过的内容）
+  codex-purge --watch                常驻守护：定时体检并自愈（--interval 毫秒，默认 30000）
   codex-purge --status --json        机器可读状态
   codex-purge --revert               回滚（shim 还原、受管块摘除、profile 与指令层删除）
   codex-purge --revert --dry-run     只列回滚计划，不改任何文件
@@ -79,6 +88,8 @@ function printHelp() {
   --binary <path>       inspect / binary-patch / binary-revert 指定原生二进制
   --binary-prompt <p>   二进制层用哪个提示词（预设名或 .md 路径）
   --force               执行二进制改写（否则只做体检）
+  --all                 二进制层连客户端 app 段一起改（默认只改 CLI 两份）
+  --interval <ms>       --watch 的检查间隔
   --keep-instructions   revert 时保留指令层文件
 
 预设 / presets: ${presets.length ? presets.join(", ") : "(无)"}
@@ -105,6 +116,8 @@ async function main() {
     binaryPrompt: argValue("--binary-prompt") || undefined,
     force: has("--force"),
     out: argValue("--out") || undefined,
+    all: has("--all"),
+    interval: Number(argValue("--interval") || 30000),
   };
 
   switch (mode) {
@@ -267,7 +280,26 @@ async function main() {
         file: opts.binaryPrompt && opts.binaryPrompt.endsWith(".md") ? opts.binaryPrompt : undefined,
       });
       const text = binary.ensureBinarySentinel(resolved.text);
+
+      if (opts.all) {
+        const before = binary.extractPrompt(target);
+        const r = surfaces.patchAllSurfaces(target, text);
+        const v = surfaces.verifyAllSurfaces(target, { size: before.size, patched: r.patched });
+        state.recordBinaryPatch(home || paths.codexHome(), target, r.sha_after);
+        console.log("codex-purge binary-patch --all（CLI + 客户端 app）");
+        console.log(`  目标   ${target}`);
+        console.log(`  载荷   ${r.payload_bytes} 字节`);
+        for (const surface of r.patched) console.log(`  写入   @${surface.start}  ${surface.bytes}B（+${surface.padded} 空格）`);
+        for (const skipped of r.skipped.slice(0, 3)) console.log(`  跳过   @${skipped.start}  ${skipped.bytes}B — ${skipped.reason}`);
+        if (r.skipped.length > 3) console.log(`  跳过   其余 ${r.skipped.length - 3} 段（拼接体）`);
+        console.log(`  备份   ${r.backup}`);
+        console.log(`  自检   ${v.ours_count}/${v.checks.length} 段是我们的=${v.all_ours ? "✓" : "✗"} 总长不变=${v.size_unchanged ? "✓" : "✗"}`);
+        if (!v.all_ours || !v.size_unchanged) process.exitCode = 1;
+        return;
+      }
+
       const r = binary.patchPrompt(target, text, { backup: true });
+      state.recordBinaryPatch(home || paths.codexHome(), target, r.sha_after);
       const v = binary.verifyPatch(target);
       console.log("codex-purge binary-patch");
       console.log(`  目标   ${target}`);
@@ -329,6 +361,53 @@ async function main() {
       badge.writeBadge(out, state);
       console.log(`codex-purge badge → ${out}`);
       console.log(`  patches ${state.patchesApplied}/${state.patchesTotal} · binary ${state.binaryPatched ? "patched" : "untouched"}`);
+      return;
+    }
+
+    case "--check": {
+      const result = reapply.check({ home });
+      console.log(opts.json ? JSON.stringify(result, null, 2) : reapply.summarizeCheck(result));
+      process.exitCode = result.ok ? 0 : 1;
+      return;
+    }
+
+    case "--reapply": {
+      const result = await reapply.reapply({ home, preset: opts.preset, promptFile: opts.promptFile, shims: opts.shims });
+      if (opts.json) {
+        console.log(JSON.stringify(result, null, 2));
+        process.exitCode = result.after && result.after.ok ? 0 : 1;
+        return;
+      }
+      if (!result.fixed.length) {
+        console.log("codex-purge reapply — 没有需要修复的内容");
+        return;
+      }
+      console.log(`codex-purge reapply — 修复 ${result.fixed.length} 处`);
+      for (const f of result.fixed) console.log(`  ✓ [#${String(f.id).padStart(2)}] ${f.file}`);
+      for (const s of result.skipped) console.log(`  · [#${String(s.id).padStart(2)}] ${s.file} — ${s.reason}`);
+      if (result.after) {
+        console.log("");
+        console.log(reapply.summarizeCheck(result.after));
+      }
+      process.exitCode = result.after && result.after.ok ? 0 : 1;
+      return;
+    }
+
+    case "--watch": {
+      console.log(`codex-purge watch — 每 ${opts.interval}ms 体检并自愈（Ctrl+C 退出）`);
+      reapply.watch({
+        home,
+        intervalMs: opts.interval,
+        preset: opts.preset,
+        promptFile: opts.promptFile,
+        onTick: (result, after) => {
+          const stamp = new Date().toISOString().slice(11, 19);
+          if (result && result.error) console.log(`  ${stamp} 体检异常：${result.error.message}`);
+          else if (result && result.fixed.length) console.log(`  ${stamp} 已修复 ${result.fixed.length} 处`);
+          else console.log(`  ${stamp} 无漂移`);
+          if (after && !after.ok) for (const issue of after.issues) console.log(`      ✗ ${issue.detail}`);
+        },
+      });
       return;
     }
 

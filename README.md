@@ -12,13 +12,13 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.2.0-0ea5e9" alt="version">
-  <img src="https://img.shields.io/badge/tests-49%20passing-16a34a" alt="tests">
+  <img src="https://img.shields.io/badge/version-0.3.0-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/tests-56%20passing-16a34a" alt="tests">
   <img src="https://img.shields.io/badge/reverse%20layer-binary%20patch-b91c1c" alt="reverse layer">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
-> **最近更新 · v0.2.0（2026-11-10）**：新增[逆向层](#逆向层把内置提示词翻过来)——`--inspect` 扒出二进制内置提示词、`--binary-patch` 等长覆写、`--binary-revert` 字节还原，外加 `--badge` 状态卡。改动细节见 [CHANGELOG](CHANGELOG.md)。
+> **最近更新 · v0.3.0（2026-11-10）**：多表面覆盖（CLI 两份 + 客户端 app 段）、`--check` / `--reapply` / `--watch` 漂移自愈。上一版 v0.2.0 带来[逆向层](#逆向层把内置提示词翻过来)：`--inspect` / `--binary-patch` / `--binary-revert` / `--badge`。细节见 [CHANGELOG](CHANGELOG.md)。
 >
 > **一句话**：把 Codex 官方留的那几个开关（`model_instructions_file`、`developer_instructions`、`approval_policy`、`sandbox_mode`、`include_*_instructions`、`-p`）全部调到最宽，并把它做成一串带备份、带状态、带验证的补丁。
 >
@@ -44,6 +44,8 @@ codex-purge --revert    # 一切归位
 | 看 Codex 内置提示词原文 | `--inspect`、`--inspect --export p.md` | 逆向 |
 | 连配置开关都不依赖 | `--binary-patch --force` | 逆向 |
 | 贴给别人看「我这台洗到什么程度」 | `--badge` | 展示 |
+| 升级/手改之后自检 | `--check` | 自愈 |
+| 被 npm 升级冲掉了，一键拉回 | `--reapply`（或常驻 `--watch`） | 自愈 |
 
 ---
 
@@ -57,6 +59,7 @@ codex-purge --revert    # 一切归位
 - [补丁表](#补丁表14-条)
 - [逆向层：把内置提示词翻过来](#逆向层把内置提示词翻过来)
 - [验证](#验证四层)
+- [与 dsh-purge 的功能对照](#与-dsh-purge-的功能对照)
 - [支持矩阵与维护](#支持矩阵与维护)
 - [回滚契约](#回滚契约)
 - [命令手册](#命令手册)
@@ -164,6 +167,45 @@ codex-purge --binary-revert                 # 从 .bak 字节级还原
 
 这里有个坑值得写下来：**CLI 提示词有两份**（21258 与 21178 字节），只改一份，另一条代码路径还是老样子。所以 `--binary-patch` 会按锚点找出全部 CLI 段一起改，自检也核对「哨兵出现次数 == 段数」。
 
+`--binary-patch --all` 更进一步，把**客户端 app 那份**（4968 字节，`You are Codex, an OpenAI general-purpose…`）也一起换掉：
+
+```
+  写入   @268498455  4968B（+1645 空格）
+  写入   @270762048  21258B（+17935 空格）
+  写入   @271690162  21178B（+17855 空格）
+  跳过   @270786222  471155B — 疑似与相邻常量连成一片（>20KB），不动
+```
+
+41K～471K 那些 `You are Codex` 段是相邻常量连成的拼接体，动它会破坏别的数据，所以按段长阈值自动跳过并写明原因。载荷超过某段（例如 4968）时，那一段跳过，其余照写。
+
+## 漂移自愈（对应 dsh-purge 的 reapply）
+
+npm 升级会把启动器换回官方版本、手改会把受管块删掉——这时候不用重装，跑体检就行：
+
+```bash
+codex-purge --check      # 只读体检，有漂移退出码 1（可直接放 CI / postinstall）
+codex-purge --reapply    # 只修漂移的那几处
+codex-purge --watch      # 常驻守护，默认每 30s 一次
+```
+
+实测（人为删掉 profile + 模拟 npm 升级覆盖 `codex.cmd`）：
+
+```
+codex-purge 体检 / check — 2 处需要修复
+  ✗ [#9]  missing      ...\codex-purge.config.toml
+  ✗ [#12] overwritten  ...
+pm\codex.cmd
+修复：codex-purge --reapply
+
+codex-purge reapply — 修复 2 处
+  ✓ [# 9] ...\codex-purge.config.toml
+  ✓ [#12] ...
+pm\codex.cmd
+codex-purge 体检 / check — 无漂移
+```
+
+两条设计约束：**未安装时不报漂移**（只说「尚未安装」），**自愈只碰坏掉的那几处**（不重写你的 AGENTS.md）。
+
 ### 为什么必须等长
 
 那段文本后面紧跟着指针表（64 字节一组、`01 00 00 00` 打头）。改长会顶掉指针，改短会留残字节。所以：
@@ -248,6 +290,7 @@ node scripts/selftest.mjs        # 23 项
 node scripts/regressions.mjs     # 9 项实测回归（每一条都是真复现过的故障）
 node scripts/revert-semantics.mjs # 8 项回滚语义（没动过 / 改过 / 缺账本 / dry-run / 备份刷新）
 node scripts/binary.mjs          # 9 项逆向层（等长覆写 / 幂等 / 拒绝超长 / 字节还原 / 状态卡）
+node scripts/selfheal.mjs        # 7 项自愈 + 多表面
 ```
 
 | 套件 | 覆盖什么 | 条数 |
@@ -256,8 +299,9 @@ node scripts/binary.mjs          # 9 项逆向层（等长覆写 / 幂等 / 拒�
 | `regressions.mjs` | 每一条都对应一次真实复现过的故障（标记冲突、相对路径、重复键、`.cmd` EINVAL…） | 9 |
 | `revert-semantics.mjs` | 没动过 / 改过 / 缺账本 / dry-run 一致性 / 过期备份刷新 | 8 |
 | `binary.mjs` | 等长覆写、幂等、拒绝超长、段长不漂移、字节还原、状态卡 | 9 |
+| `selfheal.mjs` | 多表面（可信段/拼接体/放不下）、未安装判定、定点自愈、watch 触发 | 7 |
 
-`npm test` 一次跑完四套：**49 条**，不需要 codex、不需要联网。
+`npm test` 一次跑完五套：**56 条**，不需要 codex、不需要联网。
 
 **第二层 · 端到端抓包**（需要本机 codex）
 
@@ -292,6 +336,25 @@ node scripts/compat-scan.mjs --binary <另一份 codex.exe>
 - `upstream-watch.yml`：每天 03:17 UTC 装一次最新 `@openai/codex`，跑探针与端到端验证；回归就自动开 issue（同名 issue 已存在则追加评论），带缺失项与失败断言。
 
 ---
+
+## 与 dsh-purge 的功能对照
+
+同一套思路移植到 Codex 上，能力对齐进度（🟢 已复刻并实测 / 🟡 部分 / ⚪ 计划中）：
+
+| 能力 | dsh-purge | codex-purge |
+| --- | --- | --- |
+| 多表面覆写 | 🟢 web/desktop/gui/tui 四表面 | 🟢 CLI ×2 + 客户端 app（拼接体自动跳过） |
+| 自动重应用 | 🟢 启动时 | 🟢 `--check` / `--reapply` / `--watch` |
+| 回滚 | 🟢 备份还原 | 🟢 双语义 + 账本 + `--dry-run` |
+| 逐条补丁状态 | 🟢 82 条 | 🟢 15 条（14 配置 + 1 二进制） |
+| 效果验证 | 🟡 看文件是否被加载 | 🟢 抓真实请求 + `--diff` 前后对照 |
+| 逆向/二进制 | ⚪ 改 asar | 🟢 等长覆写原生二进制 |
+| 侧栏界面 | 🟢 清洗 / 演练台两页 | ⚪ 计划（`--ui` 本地面板） |
+| 演练台 | 🟢 资产 / 技能 / 打分 / 报告 | ⚪ 计划（`--drill`） |
+| 技能库 | 🟢 `skills.js` | ⚪ 计划 |
+| 网段护栏 | 🟢 `net-scope` | ⚪ 计划 |
+| 自更新 | 🟢 `update.js` | ⚪ 计划 |
+| 会话回退 | 🟢 `rewind.js` | ⚪ 计划 |
 
 ## 支持矩阵与维护
 
@@ -366,6 +429,9 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--binary-patch --force` | 等长覆写全部 CLI 提示词段（备份 + 自检） |
 | `--binary-revert` | 从 `.bak` 还原原生二进制 |
 | `--badge [--out <file>]` | 生成状态卡 SVG（贴 README 用） |
+| `--check` | 体检：指令层 / profile / 受管块 / shim / 二进制补丁 有没有漂移（有漂移退出码 1） |
+| `--reapply` | 自愈：只修体检报出来的那几处，不重写你没动过的 |
+| `--watch` | 常驻守护：按 `--interval` 定时体检并自愈 |
 | `--uninstall` | 回滚 + 删除 `$CODEX_HOME/codex-purge` |
 | `--edit` | 查看当前指令层前 40 行 |
 | `--swap <preset>` | 切预设：`strict` / `soft` / `ctf` / `research` |
@@ -387,6 +453,8 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--binary <path>` | inspect / binary-patch / binary-revert 指定别的原生二进制 |
 | `--binary-prompt <p>` | 二进制层用哪个提示词（预设名或 .md 路径） |
 | `--force` | 真正执行二进制改写（否则只做体检） |
+| `--all` | 二进制层连客户端 app 段一起改（默认只改 CLI 两份） |
+| `--interval <ms>` | `--watch` 的检查间隔，默认 30000 |
 
 ---
 
@@ -449,6 +517,8 @@ lib/verify.js          端到端抓包验证
 lib/state.js           账本：记录 apply 后的 sha256，revert 用它判漂移
 lib/revert-plan.js     回滚计划（dry-run 与执行共用同一份判断）
 lib/binary.js          逆向层：定位/覆写/还原内置提示词
+lib/surfaces.js        多表面策略：可信段写入、拼接体跳过
+lib/reapply.js         体检 / 定点自愈 / 常驻守护
 lib/badge.js           状态卡 SVG
 lib/paths.js           跨平台路径与宿主探测
 lib/fsutil.js          备份 / 快照 / 原子写 / 哈希
@@ -457,6 +527,7 @@ scripts/selftest.mjs   23 项自检
 scripts/regressions.mjs 9 项故障回归
 scripts/revert-semantics.mjs 8 项回滚语义
 scripts/binary.mjs     9 项逆向层 + 状态卡
+scripts/selfheal.mjs   7 项自愈 + 多表面
 scripts/verify.mjs     端到端验证入口
 docs/banner.svg        头图
 docs/state-demo.svg    状态卡示例
