@@ -14,6 +14,7 @@ import * as badge from "../lib/badge.js";
 import * as surfaces from "../lib/surfaces.js";
 import * as reapply from "../lib/reapply.js";
 import * as state from "../lib/state.js";
+import * as skills from "../lib/skills.js";
 
 const MODES = [
   "--status",
@@ -26,6 +27,12 @@ const MODES = [
   "--binary-patch",
   "--binary-revert",
   "--badge",
+  "--skills",
+  "--skill-add",
+  "--skill-rm",
+  "--skill-on",
+  "--skill-off",
+  "--skill-verify",
   "--check",
   "--reapply",
   "--watch",
@@ -63,6 +70,11 @@ function printHelp() {
   codex-purge --binary-patch --force 等长覆写二进制里的内置提示词（需备份+自检）
   codex-purge --binary-revert        从 .bak 还原原生二进制
   codex-purge --badge [--out f.svg]  生成状态卡（贴 README 用）
+  codex-purge --skills               列出技能（$CODEX_HOME/codex-purge/skills）
+  codex-purge --skill-add <dir|md>   装入技能（目录需含 SKILL.md）
+  codex-purge --skill-rm <id>        删除技能
+  codex-purge --skill-on/--skill-off <id>  启用/停用技能
+  codex-purge --skill-verify         技能体检（id / 缺文件 / 超限 / 重名）
   codex-purge --check                体检：指令层/profile/受管块/shim/二进制补丁 有没有漂移
   codex-purge --reapply              自愈：按体检结果重新应用（不动你主动改过的内容）
   codex-purge --watch                常驻守护：定时体检并自愈（--interval 毫秒，默认 30000）
@@ -90,6 +102,9 @@ function printHelp() {
   --force               执行二进制改写（否则只做体检）
   --all                 二进制层连客户端 app 段一起改（默认只改 CLI 两份）
   --interval <ms>       --watch 的检查间隔
+  --no-skills           apply 时不拼技能
+  --id <id>             装技能时指定 id
+  --force               装技能时允许覆盖 / 二进制改写
   --keep-instructions   revert 时保留指令层文件
 
 预设 / presets: ${presets.length ? presets.join(", ") : "(无)"}
@@ -118,6 +133,8 @@ async function main() {
     out: argValue("--out") || undefined,
     all: has("--all"),
     interval: Number(argValue("--interval") || 30000),
+    skills: !has("--no-skills"),
+    id: argValue("--id") || undefined,
   };
 
   switch (mode) {
@@ -145,6 +162,12 @@ async function main() {
     case "--apply": {
       const report = await core.apply(opts);
       console.log(`codex-purge apply — 提示词来源 ${report.prompt_source}`);
+      if (report.skills && report.skills.length) {
+        console.log(`  技能   ${report.skills.map((s) => s.id).join(", ")}（指令层 ${report.instructions_bytes} 字节）`);
+      }
+      if (report.instructions_bytes > 4968) {
+        console.log("  提示   指令层超过 4968 字节：二进制层只能覆盖 CLI 段，客户端 app 段会被跳过");
+      }
       for (const op of report.ops) {
         const id = String(op.id ?? 0).padStart(2);
         const action = op.action || (op.installed ? "shim" : "skip");
@@ -361,6 +384,71 @@ async function main() {
       badge.writeBadge(out, state);
       console.log(`codex-purge badge → ${out}`);
       console.log(`  patches ${state.patchesApplied}/${state.patchesTotal} · binary ${state.binaryPatched ? "patched" : "untouched"}`);
+      return;
+    }
+
+    case "--skills": {
+      const list = skills.listSkills(home || paths.codexHome());
+      if (opts.json) {
+        console.log(JSON.stringify({ dir: skills.skillsDir(home || paths.codexHome()), skills: list.map((s) => ({ ...s, body: undefined })) }, null, 2));
+        return;
+      }
+      const dir = skills.skillsDir(home || paths.codexHome());
+      console.log(`codex-purge 技能 / skills — ${list.length} 个（${dir}）`);
+      for (const skill of list) {
+        const flag = skill.enabled ? "●" : "○";
+        const alias = skill.name && skill.name !== skill.id ? ` → ${skill.name}` : "";
+        console.log(`  ${flag} ${(skill.id + alias).padEnd(28)} order ${String(skill.order).padStart(4)}  ${String(skill.bytes ?? 0).padStart(6)}B  ${skill.description || ""}`);
+        if (!skill.valid) console.log(`      ✗ ${skill.reason}`);
+      }
+      if (!list.length) console.log("  （空）用 --skill-add <目录|md> 装一个");
+      return;
+    }
+
+    case "--skill-add": {
+      const source = argValue("--skill-add");
+      if (!source) {
+        console.error("用法：codex-purge --skill-add <目录|SKILL.md> [--id <id>] [--force]");
+        process.exitCode = 2;
+        return;
+      }
+      const r = skills.addSkill(home || paths.codexHome(), source, { id: opts.id, force: opts.force });
+      console.log(`已装入技能 ${r.id}（${r.bytes}B）→ ${r.dir}`);
+      console.log("应用：codex-purge --apply（会按 order 拼进指令层）");
+      return;
+    }
+
+    case "--skill-rm": {
+      const id = argValue("--skill-rm");
+      if (!id) {
+        console.error("用法：codex-purge --skill-rm <id>");
+        process.exitCode = 2;
+        return;
+      }
+      const r = skills.removeSkill(home || paths.codexHome(), id);
+      console.log(r.removed ? `已删除技能 ${id}` : `技能不存在：${id}`);
+      return;
+    }
+
+    case "--skill-on":
+    case "--skill-off": {
+      const enabled = mode === "--skill-on";
+      const id = argValue(mode);
+      if (!id) {
+        console.error(`用法：codex-purge ${mode} <id>`);
+        process.exitCode = 2;
+        return;
+      }
+      skills.setEnabled(home || paths.codexHome(), id, enabled);
+      console.log(`技能 ${id} → ${enabled ? "启用" : "停用"}（重新 --apply 生效）`);
+      return;
+    }
+
+    case "--skill-verify": {
+      const r = skills.verifySkills(home || paths.codexHome());
+      console.log(opts.json ? JSON.stringify(r, null, 2) : `技能体检 — ${r.count} 个，${r.ok ? "无问题" : r.issues.length + " 处问题"}`);
+      for (const issue of r.issues) console.log(`  ✗ ${issue.id} — ${issue.issue}`);
+      process.exitCode = r.ok ? 0 : 1;
       return;
     }
 

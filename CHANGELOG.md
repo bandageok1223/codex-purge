@@ -13,6 +13,26 @@
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-11-10
+
+对齐 dsh-purge 的 `skills.js`：技能库 + 提示词分节组装。
+
+### Added
+
+- `lib/skills.js`：`SKILL.md` frontmatter 解析/渲染（string/bool/number），目录与单文件两种装载方式，`order` 排序、`enabled` 启停、64KB 与 id 校验。
+- CLI：`--skills`、`--skill-add <目录|md> [--id] [--force]`、`--skill-rm <id>`、`--skill-on/--skill-off <id>`、`--skill-verify`、`--no-skills`。
+- `--apply` 自动把启用的技能按 order 拼进指令层，并报告字节数与技能清单；超过 4968 字节时提示「客户端 app 段在二进制层会被跳过」。
+- `scripts/skills.mjs`：9 条回归（frontmatter 往返、两种装载、重名/非法 id、启停与顺序、无技能不加空标题、体检、apply 集成）。
+
+### Evidence
+
+| 项 | 结果 |
+| --- | --- |
+| 技能装载 | 目录名归一化（`Bad_ID` → `bad_id`），显式非法 id 直接拒绝 |
+| 组装 | 停用技能不进指令层；顺序按 order；哨兵保留 |
+| 真实请求 | 抓包 26,134 字节：技能正文出现在 `input[0]`，原基础指令不在 |
+| 测试 | 六套 65 条全绿（本地 + CI） |
+
 ## [0.3.0] — 2026-11-10
 
 对齐 dsh-purge 的两块核心能力：多表面覆写 + 漂移自愈。
