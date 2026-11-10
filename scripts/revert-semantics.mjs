@@ -159,6 +159,30 @@ await testAsync("verify: 已 apply 的 home 能准备临时副本", async () => 
   assert.ok(fs.existsSync(path.join(tmp, "codex-purge", "instructions.md")), "指令层没复制过去");
 });
 
+// ── F. 过期备份必须刷新：否则第二次回滚会退回到很久以前
+await testAsync("备份: 二次 apply 刷新过期 .bak（不回到上一轮状态）", async () => {
+  const home = tmpdir("stale");
+  const first = 'model = "A"' + NL;
+  fs.writeFileSync(path.join(home, "config.toml"), first);
+
+  await core.apply({ home, shims: false });
+  core.revert({ home });
+
+  // 第一次 revert 之后，用户把配置改成了 B
+  const second = 'model = "B"' + NL + "# 用户后加的一行" + NL;
+  fs.writeFileSync(path.join(home, "config.toml"), second);
+
+  await core.apply({ home, shims: false });
+  assert.equal(
+    fs.readFileSync(path.join(home, "config.toml.codexpurge.bak"), "utf8"),
+    second,
+    "备份没有刷新，仍是上一轮的旧内容",
+  );
+
+  core.revert({ home });
+  assert.equal(fs.readFileSync(path.join(home, "config.toml"), "utf8"), second, "回滚退回到了过期状态");
+});
+
 // ── 报告
 const failed = results.filter((r) => !r.ok);
 console.log(`codex-purge revert 语义: ${results.length - failed.length}/${results.length} 通过`);
