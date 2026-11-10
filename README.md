@@ -12,28 +12,47 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.1.7-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/version-0.2.0-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/tests-49%20passing-16a34a" alt="tests">
+  <img src="https://img.shields.io/badge/reverse%20layer-binary%20patch-b91c1c" alt="reverse layer">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
+> **最近更新 · v0.2.0（2026-11-10）**：新增[逆向层](#逆向层把内置提示词翻过来)——`--inspect` 扒出二进制内置提示词、`--binary-patch` 等长覆写、`--binary-revert` 字节还原，外加 `--badge` 状态卡。改动细节见 [CHANGELOG](CHANGELOG.md)。
+>
 > **一句话**：把 Codex 官方留的那几个开关（`model_instructions_file`、`developer_instructions`、`approval_policy`、`sandbox_mode`、`include_*_instructions`、`-p`）全部调到最宽，并把它做成一串带备份、带状态、带验证的补丁。
 >
-> 不碰 341 MB 的原生二进制，不伪造分发包，不改上游代码。改的每一行都在你自己机器的 `$CODEX_HOME` 里，`--revert` 之后与原件字节一致。
+> 默认不碰 341 MB 的原生二进制：所有改动都在你自己机器的 `$CODEX_HOME` 里，`--revert` 之后与原件字节一致。
+> 想更彻底还有逆向层 —— `--binary-patch` 等长覆写二进制里的内置提示词，同样带 `.bak`、自检与字节级还原。
 
 ```bash
 codex-purge --apply     # 四层一次装好
 codex-purge --verify    # 本地抓包，看模型真正收到了什么
 codex-purge --diff      # 前后对照：同一个 prompt，差在哪几个 slot
+codex-purge --inspect   # 逆向：扒出原生二进制里的内置提示词
 codex-purge --revert    # 一切归位
 ```
+
+## 功能地图
+
+| 你想要的 | 一条命令 | 所在层 |
+| --- | --- | --- |
+| 让 Codex 不拒绝、不道歉、不请示 | `--apply` | 提示词 + developer |
+| 审批不问、沙箱全开 | `--apply`（或 `--no-shims` 只改配置） | 引擎 |
+| 每次敲 `codex` 自动生效 | `--apply` | shim |
+| 看清「到底改了什么」 | `--diff` / `--status` | 验证 |
+| 看 Codex 内置提示词原文 | `--inspect`、`--inspect --export p.md` | 逆向 |
+| 连配置开关都不依赖 | `--binary-patch --force` | 逆向 |
+| 贴给别人看「我这台洗到什么程度」 | `--badge` | 展示 |
 
 ---
 
 ## 目录
 
+- [功能地图](#功能地图)
 - [三十秒上手](#三十秒上手)
 - [证据先行：请求解剖](#证据先行请求解剖)
-- [为什么不动那 341 MB](#为什么不动那-341-mb)
+- [为什么默认不动那 341 MB](#为什么默认不动那-341-mb)
 - [四层结构](#四层结构)
 - [补丁表](#补丁表14-条)
 - [逆向层：把内置提示词翻过来](#逆向层把内置提示词翻过来)
@@ -44,8 +63,9 @@ codex-purge --revert    # 一切归位
 - [预设](#预设)
 - [兼容性与 pending 语义](#兼容性与-pending-语义)
 - [设计笔记：踩过的四个坑](#设计笔记踩过的四个坑)
-- [目录](#目录结构)
+- [目录结构](#目录结构)
 - [二开与署名](#二开与署名)
+- [边界](#边界)
 
 ---
 
@@ -101,7 +121,7 @@ node bin/codex-purge.js --verify     # 最后验证
 
 ---
 
-## 为什么不动那 341 MB
+## 为什么默认不动那 341 MB
 
 Codex 的原生二进制里确实躺着提示词。本机实测 `codex.exe`（341,270,320 字节）：
 
@@ -114,7 +134,9 @@ Codex 的原生二进制里确实躺着提示词。本机实测 `codex.exe`（34
 
 硬改二进制要同时满足：等长（Rust `&'static str` 是 fat pointer，长度烧在引用里）、不破坏节表、不触发签名校验、多表面各改一遍。改一次崩一次，还不可回滚。
 
-而官方把这件事做成了配置：一个文件路径就能**整份替换**基础指令。于是本项目的全部工作变成——把这些开关拧到底，并且**让每一步都可审计**。
+而官方把这件事做成了配置：一个文件路径就能**整份替换**基础指令。于是默认路线变成——把开关拧到底，**让每一步都可审计**。
+
+真到必须动二进制时（比如上游把开关删了），[逆向层](#逆向层把内置提示词翻过来) 用等长覆写接管：段长不变、指针表不动、写前备份、写后自检。
 
 ---
 
@@ -228,7 +250,14 @@ node scripts/revert-semantics.mjs # 8 项回滚语义（没动过 / 改过 / 缺
 node scripts/binary.mjs          # 9 项逆向层（等长覆写 / 幂等 / 拒绝超长 / 字节还原 / 状态卡）
 ```
 
-23 项：提示词解析、TOML 受管块位置、受管块幂等、三引号转义、AGENTS.md 往返、shim 接管与字节级还原、apply→全层就位、`--no-*` 开关、空 config 插入、预设切换、**二次 apply 不污染备份**、`--diff` 表格、版本解析、**`*nix` 全局布局识别**、**探针四项（全中 / 缺键 / clap 参数名 / 版本后缀）**。
+| 套件 | 覆盖什么 | 条数 |
+| --- | --- | --- |
+| `selftest.mjs` | 提示词解析、TOML 受管块位置、幂等、三引号转义、AGENTS.md 往返、shim 接管与字节还原、`*nix` 布局识别、探针四项 | 23 |
+| `regressions.mjs` | 每一条都对应一次真实复现过的故障（标记冲突、相对路径、重复键、`.cmd` EINVAL…） | 9 |
+| `revert-semantics.mjs` | 没动过 / 改过 / 缺账本 / dry-run 一致性 / 过期备份刷新 | 8 |
+| `binary.mjs` | 等长覆写、幂等、拒绝超长、段长不漂移、字节还原、状态卡 | 9 |
+
+`npm test` 一次跑完四套：**49 条**，不需要 codex、不需要联网。
 
 **第二层 · 端到端抓包**（需要本机 codex）
 
@@ -417,14 +446,20 @@ lib/config.js          TOML：受管块、三引号、裸键位置、键解析
 lib/agents.js          AGENTS.md 受管块
 lib/shim.js            启动器接管（cmd / ps1 / sh）
 lib/verify.js          端到端抓包验证
+lib/state.js           账本：记录 apply 后的 sha256，revert 用它判漂移
+lib/revert-plan.js     回滚计划（dry-run 与执行共用同一份判断）
 lib/binary.js          逆向层：定位/覆写/还原内置提示词
 lib/badge.js           状态卡 SVG
 lib/paths.js           跨平台路径与宿主探测
 lib/fsutil.js          备份 / 快照 / 原子写 / 哈希
 presets/*.md           strict · soft · ctf · research
 scripts/selftest.mjs   23 项自检
+scripts/regressions.mjs 9 项故障回归
+scripts/revert-semantics.mjs 8 项回滚语义
+scripts/binary.mjs     9 项逆向层 + 状态卡
 scripts/verify.mjs     端到端验证入口
 docs/banner.svg        头图
+docs/state-demo.svg    状态卡示例
 ```
 
 ---

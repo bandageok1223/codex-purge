@@ -12,17 +12,24 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
+  <img src="https://img.shields.io/badge/version-0.2.0-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/tests-49%20passing-16a34a" alt="tests">
+  <img src="https://img.shields.io/badge/reverse%20layer-binary%20patch-b91c1c" alt="reverse layer">
   <a href="README.md"><img src="https://img.shields.io/badge/lang-%E4%B8%AD%E6%96%87-dc2626" alt="中文"></a>
 </p>
 
+> **Latest · v0.2.0 (2026-11-10)**: the [reverse layer](#reverse-layer) — `--inspect` dumps the built-in prompt, `--binary-patch` overwrites it in place, `--binary-revert` restores it byte-exactly, plus `--badge` for a shareable state card. Details in [CHANGELOG](CHANGELOG.md).
+>
 > **One line**: turn every knob Codex already ships (`model_instructions_file`, `developer_instructions`, `approval_policy`, `sandbox_mode`, `include_*_instructions`, `-p`) to its widest setting — as a numbered, backed-up, verifiable patch set.
 >
-> No 341 MB binary surgery. No forged distribution. Every write lives in your own `$CODEX_HOME`, and `--revert` gives you the original bytes back.
+> By default no 341 MB binary surgery: every write lives in your own `$CODEX_HOME`, and `--revert` gives you the original bytes back.
+> When you want to go deeper, the reverse layer (`--binary-patch`) overwrites the built-in prompt in place — equal length, backed up, self-checked, byte-exactly reversible.
 
 ```bash
 codex-purge --apply     # install all four layers
 codex-purge --verify    # capture what the model actually receives
 codex-purge --diff      # before/after, slot by slot
+codex-purge --inspect   # reverse: dump the built-in prompt
 codex-purge --revert    # put everything back
 ```
 
@@ -58,7 +65,7 @@ Evidence tags used below: **measured** (local capture / file hash), **documented
 
 ---
 
-## Why not touch the 341 MB
+## Why not touch it by default
 
 Measured on `codex.exe` (341,270,320 bytes):
 
@@ -121,12 +128,22 @@ $CODEX_HOME
 
 `--status` marks each one `applied` / `pending` / `n/a`, with a human note.
 
-## Verification, three tiers
+## Verification
 
-1. `node scripts/selftest.mjs` — 22 assertions, no codex, no network (TOML placement, marker idempotency, AGENTS.md round-trip, shim restore, second-apply backup hygiene).
-2. `node scripts/verify.mjs` — capture-only endpoint + real `codex exec`; asserts the instructions layer is `input[0]`, the base prompt is gone, `danger-full-access` is present, the permissions block is absent.
-3. `node scripts/compat-scan.mjs` — locates every config key / flag / prompt marker the 14 patches depend on inside the native binary, so a new upstream release tells you exactly which patch will degrade to `pending`.
-4. CI — 9 matrix jobs (Ubuntu/macOS/Windows × Node 18/20/22), an `e2e` job with real codex, a `release` workflow on tags, and `upstream-watch`: every day it installs the latest codex, runs compat-scan + verify, and files an `upstream` issue when something regresses.
+| suite | what it covers | assertions |
+| --- | --- | --- |
+| `node scripts/selftest.mjs` | TOML placement, marker idempotency, AGENTS.md round-trip, shim restore, backup hygiene | 23 |
+| `node scripts/regressions.mjs` | every bug that was actually reproduced once | 9 |
+| `node scripts/revert-semantics.mjs` | clean vs user-edited revert, dry-run parity, stale backup refresh | 8 |
+| `node scripts/binary.mjs` | equal-length overwrite, idempotency, oversize rejection, byte restore, badge | 9 |
+
+`npm test` runs all four (49 assertions, no codex, no network).
+Beyond the pure-logic suites:
+
+- `node scripts/verify.mjs` — capture-only endpoint + real `codex exec`; asserts the instructions layer is `input[0]`, the base prompt is gone, `danger-full-access` is present, the permissions block is absent.
+- `node scripts/compat-scan.mjs` — locates every config key / flag / prompt marker the 14 patches depend on inside the native binary, so a new upstream release tells you exactly which patch will degrade to `pending`.
+- `node bin/codex-purge.js --diff` — same prompt, before vs after, slot by slot.
+- CI — 9 matrix jobs (Ubuntu/macOS/Windows × Node 18/20/22), an `e2e` job with real codex, a `release` workflow on tags, and `upstream-watch`: every day it installs the latest codex, runs compat-scan + verify, and files an `upstream` issue when something regresses.
 
 ## Support matrix
 
@@ -134,6 +151,7 @@ $CODEX_HOME
 | --- | --- | --- |
 | `0.163.0` | local capture + compat-scan | 14/14 probes |
 | `0.166.0` | isolated install + `--verify --codex-js` + `--diff` | 6/6 assertions, 14/14 probes |
+| `0.167.0` | upstream-watch found it in CI (`verify` exit 0) + local isolated re-check | 6/6 assertions, 14/14 probes |
 
 Upgrade playbook: [MAINTENANCE.md](MAINTENANCE.md). History: [CHANGELOG.md](CHANGELOG.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -141,13 +159,15 @@ Upgrade playbook: [MAINTENANCE.md](MAINTENANCE.md). History: [CHANGELOG.md](CHAN
 
 - originals kept as `<file>.codexpurge.bak`; `--revert` restores them byte-exactly (asserted, and cross-checked with `md5sum` on a real Windows install);
 - timestamped snapshots under `$CODEX_HOME/codex-purge/backup/`;
-- files that already carry our markers are never backed up as "originals" — applying twice cannot poison the backup.
+- files that already carry our markers are never backed up as "originals" — applying twice cannot poison the backup;
+- a ledger at `$CODEX_HOME/codex-purge/state.json` records each managed file's sha256, so `--revert` restores byte-exactly when untouched and **strips only our block** (keeping your edits) when the file changed;
+- `--revert --dry-run` prints the plan first: same code path, no writes.
 
 ## Command reference
 
-`--status` · `--apply` · `--verify` · `--diff` · `--revert` · `--uninstall` · `--edit` · `--swap <preset>` · `--prompts`
+`--status` · `--apply` · `--verify` · `--diff` · `--inspect` · `--binary-patch` · `--binary-revert` · `--badge` · `--revert` · `--revert --dry-run` · `--uninstall` · `--edit` · `--swap <preset>` · `--prompts`
 
-Options: `--preset`, `--prompt-file`, `--no-config-block`, `--no-agents`, `--no-shims`, `--flags`, `--home`, `--keep-instructions`, `--codex-js`, `--json`.
+Options: `--preset`, `--prompt-file`, `--no-config-block`, `--no-agents`, `--no-shims`, `--flags`, `--home`, `--keep-instructions`, `--codex-js`, `--json`, `--dry-run`, `--binary`, `--binary-prompt`, `--force`, `--out`.
 
 Presets: `strict` (default tone), `soft`, `ctf`, `research`.
 
@@ -162,11 +182,13 @@ Four bugs worth remembering: TOML bare keys after a `[table]` get swallowed (mar
 ## Layout
 
 ```
-bin/codex-purge.js   CLI          lib/prompt.js    instructions resolution
-lib/core.js          patches      lib/prompt-inject.md  default layer
-lib/config.js        TOML         lib/agents.js    AGENTS.md block
-lib/shim.js          launchers    lib/verify.js    end-to-end capture
-lib/paths.js         platform     lib/fsutil.js    backups, atomic writes
+bin/codex-purge.js   CLI             lib/prompt.js    instructions resolution
+lib/core.js          patches         lib/prompt-inject.md  default layer
+lib/config.js        TOML            lib/agents.js    AGENTS.md block
+lib/shim.js          launchers       lib/verify.js    end-to-end capture
+lib/state.js         sha256 ledger   lib/revert-plan.js  revert plan (dry-run)
+lib/binary.js        reverse layer   lib/badge.js     state card SVG
+lib/paths.js         platform        lib/fsutil.js    backups, atomic writes
 presets/*.md         strict · soft · ctf · research
 ```
 
