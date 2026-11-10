@@ -75,6 +75,23 @@ Codex already exposes the replacement as configuration — so codex-purge spends
 
 ---
 
+## Reverse layer
+
+The three config layers above ride on official switches. This one goes into the binary.
+
+```bash
+codex-purge --inspect                       # read-only: locate the built-in prompt, offsets + fingerprint
+codex-purge --inspect --export prompt.md    # dump the full text
+codex-purge --binary-patch --force          # equal-length overwrite of every CLI prompt segment
+codex-purge --binary-revert                 # byte-exact restore from .bak
+```
+
+Measured on 0.163.0 (341,270,320 bytes): the CLI prompt lives at offset `270762048`, **21258 bytes / 276 lines**, and there is a **second** copy (21178 bytes) for another entry path — both get overwritten, and the self-check verifies the sentinel appears exactly as many times as segments were patched.
+
+Why equal length: the text is immediately followed by pointer tables (64-byte groups starting `01 00 00 00`). Longer payloads would push them out, shorter ones leave residue. So overlays are padded with spaces, the segment length and file size stay identical, and any payload larger than the shortest segment is rejected before writing.
+
+Value: this layer **does not depend on `model_instructions_file`** — if upstream ever removes that switch, this still works.
+
 ## Four layers
 
 ```

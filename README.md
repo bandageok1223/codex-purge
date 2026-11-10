@@ -36,6 +36,7 @@ codex-purge --revert    # 一切归位
 - [为什么不动那 341 MB](#为什么不动那-341-mb)
 - [四层结构](#四层结构)
 - [补丁表](#补丁表14-条)
+- [逆向层：把内置提示词翻过来](#逆向层把内置提示词翻过来)
 - [验证](#验证四层)
 - [支持矩阵与维护](#支持矩阵与维护)
 - [回滚契约](#回滚契约)
@@ -117,6 +118,49 @@ Codex 的原生二进制里确实躺着提示词。本机实测 `codex.exe`（34
 
 ---
 
+## 逆向层：把内置提示词翻过来
+
+前三层都是「用官方开关」。这一层直接进二进制。
+
+```bash
+codex-purge --inspect                       # 只读：扒出内置提示词，给偏移/长度/指纹
+codex-purge --inspect --export prompt.md    # 导出全文（CRLF 已归一）
+codex-purge --binary-patch --force          # 等长覆写全部 CLI 段（自动备份 + 自检）
+codex-purge --binary-revert                 # 从 .bak 字节级还原
+```
+
+实测输出（`@openai/codex` 0.163.0，341,270,320 字节）：
+
+```
+  主段（CLI 用）@270762048 · 21258 字节 · 276 行 · fp 0799754784f382cb
+  ---- 前 24 行 ----
+  You are a coding agent running in the Codex CLI, a terminal-based coding assistant. Codex CLI is an open source project led by OpenAI. You are expected to be precise, safe, and helpful.
+  ...
+  其它候选段（共 13 处，列前 6）
+   ~@ 270786222   471155B   1528 行  You are Codex
+```
+
+这里有个坑值得写下来：**CLI 提示词有两份**（21258 与 21178 字节），只改一份，另一条代码路径还是老样子。所以 `--binary-patch` 会按锚点找出全部 CLI 段一起改，自检也核对「哨兵出现次数 == 段数」。
+
+### 为什么必须等长
+
+那段文本后面紧跟着指针表（64 字节一组、`01 00 00 00` 打头）。改长会顶掉指针，改短会留残字节。所以：
+
+- 载荷必须 ≤ 最短 CLI 段（当前 21178 字节），放不下就直接拒绝，不会写坏；
+- 不足部分用空格补齐，段长、文件总长、后续指针全部不动；
+- 写前自动备份成 `codex.exe.codexpurge.bak`，写后自检「哨兵 N 处 / 原锚点消失 / 段长不变」三项。
+
+### 实测证据
+
+| 验证 | 结果 |
+| --- | --- |
+| 覆写后段长 | 21258 / 21178 字节不变，文件总长不变 |
+| 换更短载荷重写 | 段起点/段长不漂移（早期版本会每次短 5 字节，已修并有用例） |
+| 运行效果 | 无 profile 的干净 home 抓包：基础指令已换成我们的文本，原句消失 |
+| 还原 | `--binary-revert` 后 md5 与原始一致（`8f9f45de…`） |
+
+这一层的意义：**不依赖 `model_instructions_file`**。哪怕上游哪天把这个配置删了，二进制层照样生效。
+
 ## 四层结构
 
 ```
@@ -181,6 +225,7 @@ $CODEX_HOME
 node scripts/selftest.mjs        # 23 项
 node scripts/regressions.mjs     # 9 项实测回归（每一条都是真复现过的故障）
 node scripts/revert-semantics.mjs # 8 项回滚语义（没动过 / 改过 / 缺账本 / dry-run / 备份刷新）
+node scripts/binary.mjs          # 9 项逆向层（等长覆写 / 幂等 / 拒绝超长 / 字节还原 / 状态卡）
 ```
 
 23 项：提示词解析、TOML 受管块位置、受管块幂等、三引号转义、AGENTS.md 往返、shim 接管与字节级还原、apply→全层就位、`--no-*` 开关、空 config 插入、预设切换、**二次 apply 不污染备份**、`--diff` 表格、版本解析、**`*nix` 全局布局识别**、**探针四项（全中 / 缺键 / clap 参数名 / 版本后缀）**。
@@ -287,6 +332,11 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--diff` | 前后对照：同一 prompt，未清洗 vs 已清洗，逐 slot 列出字符数与 delta |
 | `--revert` | 回滚：shim 还原、受管块摘除、profile 与指令层删除 |
 | `--revert --dry-run` | 只列回滚计划（每条动作 + 原因），不改任何文件 |
+| `--inspect` | 逆向：列出原生二进制里所有提示词段（偏移/长度/行数/指纹），打印主段开头 |
+| `--inspect --export <file>` | 把主段导出成 markdown |
+| `--binary-patch --force` | 等长覆写全部 CLI 提示词段（备份 + 自检） |
+| `--binary-revert` | 从 `.bak` 还原原生二进制 |
+| `--badge [--out <file>]` | 生成状态卡 SVG（贴 README 用） |
 | `--uninstall` | 回滚 + 删除 `$CODEX_HOME/codex-purge` |
 | `--edit` | 查看当前指令层前 40 行 |
 | `--swap <preset>` | 切预设：`strict` / `soft` / `ctf` / `research` |
@@ -305,6 +355,9 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--codex-js <path>` | verify/diff 用另一份 codex 启动器（验证上游新版，不动本机安装） |
 | `--json` | status / verify / diff / revert 输出 JSON，便于接 CI 门禁 |
 | `--dry-run` | revert / uninstall 只看计划，不落盘 |
+| `--binary <path>` | inspect / binary-patch / binary-revert 指定别的原生二进制 |
+| `--binary-prompt <p>` | 二进制层用哪个提示词（预设名或 .md 路径） |
+| `--force` | 真正执行二进制改写（否则只做体检） |
 
 ---
 
@@ -364,6 +417,8 @@ lib/config.js          TOML：受管块、三引号、裸键位置、键解析
 lib/agents.js          AGENTS.md 受管块
 lib/shim.js            启动器接管（cmd / ps1 / sh）
 lib/verify.js          端到端抓包验证
+lib/binary.js          逆向层：定位/覆写/还原内置提示词
+lib/badge.js           状态卡 SVG
 lib/paths.js           跨平台路径与宿主探测
 lib/fsutil.js          备份 / 快照 / 原子写 / 哈希
 presets/*.md           strict · soft · ctf · research

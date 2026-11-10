@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // codex-purge CLI
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -8,6 +9,8 @@ import * as core from "../lib/core.js";
 import * as prompt from "../lib/prompt.js";
 import * as paths from "../lib/paths.js";
 import * as verify from "../lib/verify.js";
+import * as binary from "../lib/binary.js";
+import * as badge from "../lib/badge.js";
 
 const MODES = [
   "--status",
@@ -16,6 +19,10 @@ const MODES = [
   "--uninstall",
   "--verify",
   "--diff",
+  "--inspect",
+  "--binary-patch",
+  "--binary-revert",
+  "--badge",
   "--edit",
   "--swap",
   "--prompts",
@@ -45,6 +52,11 @@ function printHelp() {
   codex-purge --apply                应用全部清洗（提示词 + 引擎 + profile + AGENTS.md + shim）
   codex-purge --verify               端到端验证（本地抓包，看模型真正收到的输入）
   codex-purge --diff                 前后对照（同一 prompt，未清洗 vs 已清洗）
+  codex-purge --inspect              逆向：扒出原生二进制里的内置提示词（偏移/长度/全文）
+  codex-purge --inspect --export f   把内置提示词导出成 markdown
+  codex-purge --binary-patch --force 等长覆写二进制里的内置提示词（需备份+自检）
+  codex-purge --binary-revert        从 .bak 还原原生二进制
+  codex-purge --badge [--out f.svg]  生成状态卡（贴 README 用）
   codex-purge --status --json        机器可读状态
   codex-purge --revert               回滚（shim 还原、受管块摘除、profile 与指令层删除）
   codex-purge --revert --dry-run     只列回滚计划，不改任何文件
@@ -64,6 +76,9 @@ function printHelp() {
   --codex-js <path>     verify/diff 指定另一份 codex 启动器（测上游新版）
   --json                机器可读输出（status / verify / diff / revert）
   --dry-run             revert / uninstall 只看计划，不落盘
+  --binary <path>       inspect / binary-patch / binary-revert 指定原生二进制
+  --binary-prompt <p>   二进制层用哪个提示词（预设名或 .md 路径）
+  --force               执行二进制改写（否则只做体检）
   --keep-instructions   revert 时保留指令层文件
 
 预设 / presets: ${presets.length ? presets.join(", ") : "(无)"}
@@ -86,6 +101,10 @@ async function main() {
     json: has("--json"),
     timeoutMs: Number(argValue("--timeout") || 30000),
     dryRun: has("--dry-run"),
+    binaryPath: argValue("--binary") || undefined,
+    binaryPrompt: argValue("--binary-prompt") || undefined,
+    force: has("--force"),
+    out: argValue("--out") || undefined,
   };
 
   switch (mode) {
@@ -162,6 +181,154 @@ async function main() {
         const action = op.action || (op.restored ? "restore" : "skip");
         console.log(`  ${String(op.id ?? 0).padStart(2)} ${action.padEnd(7)} ${op.file || ""}${op.skipped ? ` — ${op.skipped}` : ""}`);
       }
+      return;
+    }
+
+    case "--inspect": {
+      const target = binary.locateBinary(opts.binaryPath);
+      if (!target) {
+        console.error("未找到原生二进制；用 --binary <path> 指定。");
+        process.exitCode = 2;
+        return;
+      }
+      const info = binary.extractPrompt(target);
+      if (opts.json) {
+        console.log(
+          JSON.stringify(
+            { ...info, primary: info.primary ? { ...info.primary, text: undefined } : null },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      console.log("codex-purge inspect — 原生二进制里的内置提示词");
+      console.log(`  二进制   ${info.binary}`);
+      console.log(`  体积     ${info.size.toLocaleString()} bytes · sha256 ${info.sha.slice(0, 16)}…`);
+      console.log(`  版本     ${info.version || "未知"}`);
+      if (info.primary) {
+        const p = info.primary;
+        console.log("");
+        console.log(
+          `  主段（CLI 用）@${p.start} · ${p.bytes} 字节 · ${p.lines} 行 · fp ${crypto
+            .createHash("sha256")
+            .update(p.text, "utf8")
+            .digest("hex")
+            .slice(0, 16)}${p.patched ? " · 已被本工具覆写" : ""}`,
+        );
+        console.log("  ---- 前 24 行 ----");
+        for (const line of p.text.split(/\r?\n/).slice(0, 24)) console.log("  " + line);
+        console.log("  ---- 略 ----");
+      }
+      const others = info.surfaces.filter((x) => !info.primary || x.start !== info.primary.start).slice(0, 6);
+      if (others.length) {
+        console.log("");
+        console.log(`  其它候选段（共 ${info.surfaces.length - 1} 处，列前 ${others.length}）`);
+        for (const surface of others) {
+          const flag = surface.plausible ? " " : "~";
+          console.log(
+            `   ${flag}@${String(surface.start).padStart(10)}  ${String(surface.bytes).padStart(7)}B  ${String(
+              surface.lines,
+            ).padStart(5)} 行  ${surface.anchor.slice(0, 46)}`,
+          );
+        }
+        console.log("   ~ = 段里可能含相邻常量（.rdata 没有分隔），不作改写目标");
+      }
+      if (opts.out) {
+        const text = (info.primary ? info.primary.text : "").replace(/\r\n/g, "\n");
+        fs.writeFileSync(opts.out, text, "utf8");
+        console.log(`  已导出 → ${opts.out}`);
+      }
+      return;
+    }
+
+    case "--binary-patch": {
+      const target = binary.locateBinary(opts.binaryPath);
+      if (!target) {
+        console.error("未找到原生二进制；用 --binary <path> 指定。");
+        process.exitCode = 2;
+        return;
+      }
+      const info = binary.extractPrompt(target);
+      if (!info.primary) {
+        console.error("这段二进制里没找到内置提示词段（可能换锚点），先跑 --inspect。");
+        process.exitCode = 2;
+        return;
+      }
+      if (!opts.force) {
+        console.log("体检模式（未改写）。确认要写时加 --force。");
+        console.log(`  目标   ${target}`);
+        console.log(`  段     @${info.primary.start} · ${info.primary.bytes} 字节`);
+        console.log(`  现状   ${info.primary.patched ? "已覆写" : "原始"}`);
+        return;
+      }
+      const resolved = prompt.resolvePrompt({
+        preset: opts.binaryPrompt && !opts.binaryPrompt.endsWith(".md") ? opts.binaryPrompt : undefined,
+        file: opts.binaryPrompt && opts.binaryPrompt.endsWith(".md") ? opts.binaryPrompt : undefined,
+      });
+      const text = binary.ensureBinarySentinel(resolved.text);
+      const r = binary.patchPrompt(target, text, { backup: true });
+      const v = binary.verifyPatch(target);
+      console.log("codex-purge binary-patch");
+      console.log(`  目标   ${target}`);
+      console.log(`  来源   ${resolved.source}`);
+      console.log(`  载荷   ${Buffer.byteLength(text, "utf8")} 字节（最短 CLI 段 ${r.limit} 字节，必须放得下）`);
+      for (const surface of r.surfaces) {
+        console.log(
+          `  段 @${String(surface.start).padStart(10)}  ${String(surface.bytes).padStart(6)}B  写 ${surface.written}B + 空格 ${surface.padded}B`,
+        );
+      }
+      console.log(`  备份   ${r.backup}`);
+      const lengthOk = r.surfaces.every((surface) => surface.written + surface.padded === surface.bytes);
+      console.log(
+        `  自检   哨兵 ${v.sentinel_count} 处=${v.sentinel_present ? "✓" : "✗"} 原锚点消失=${
+          v.original_anchor_present ? "✗" : "✓"
+        } 段长不变=${lengthOk ? "✓" : "✗"}`,
+      );
+      if (!v.sentinel_present || v.original_anchor_present || !lengthOk) process.exitCode = 1;
+      return;
+    }
+
+    case "--binary-revert": {
+      const target = binary.locateBinary(opts.binaryPath);
+      if (!target) {
+        console.error("未找到原生二进制；用 --binary <path> 指定。");
+        process.exitCode = 2;
+        return;
+      }
+      const r = binary.restoreBinary(target);
+      if (!r.restored) {
+        console.log(`没有备份可还原：${target}`);
+        return;
+      }
+      const v = binary.verifyPatch(target);
+      console.log("codex-purge binary-revert");
+      console.log(`  还原   ${target}`);
+      console.log(`  备份   ${r.backup}`);
+      console.log(`  自检   哨兵消失=${v.sentinel_present ? "✗" : "✓"} 原锚点回来=${v.original_anchor_present ? "✓" : "✗"}`);
+      return;
+    }
+
+    case "--badge": {
+      const status = core.status({ home });
+      const binaryInfo = (() => {
+        const target = binary.locateBinary(opts.binaryPath);
+        if (!target) return null;
+        try {
+          return binary.extractPrompt(target);
+        } catch {
+          return null;
+        }
+      })();
+      const state = badge.badgeFromStatus(status, {
+        binaryPatched: !!(binaryInfo && binaryInfo.primary && binaryInfo.primary.patched),
+        verifyOk: null,
+        upstream: status.codex_version,
+      });
+      const out = opts.out || "docs/state.svg";
+      badge.writeBadge(out, state);
+      console.log(`codex-purge badge → ${out}`);
+      console.log(`  patches ${state.patchesApplied}/${state.patchesTotal} · binary ${state.binaryPatched ? "patched" : "untouched"}`);
       return;
     }
 
