@@ -87,6 +87,18 @@ git push origin main --tags        # tag 会触发 release.yml
 - [ ] 本机 `codex.cmd` / `codex.ps1` 的 `md5sum` 在 `--revert` 后与原件一致
 - [ ] CI 绿（9 矩阵 + e2e），`upstream-watch` 手动触发一次也是绿
 
+## 四·五、回滚语义（改这里之前先读）
+
+`--revert` 有两条路，靠 `$CODEX_HOME/codex-purge/state.json` 里的 sha256 判断：
+
+| 情况 | 行为 |
+| --- | --- |
+| 文件与 apply 时一致 | 从 `.codexpurge.bak` 整份还原（字节级） |
+| 文件被用户改过 | 只摘受管块 + 还原被注释的键，保留用户改动，并提示 |
+| 没有账本（旧版本遗留） | 退回「有备份就还原」 |
+
+改动任何一条，`scripts/revert-semantics.mjs` 必须同步更新——那四条用例就是这段契约的说明书。
+
 ## 五、别做的事
 
 - 不要为了让新的 `verify` 通过而放宽断言（例如把「基础指令消失」改成「基础指令变短」）。断言是产品承诺。

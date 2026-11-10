@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.1.4-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
@@ -180,6 +180,7 @@ $CODEX_HOME
 ```bash
 node scripts/selftest.mjs        # 23 项
 node scripts/regressions.mjs     # 9 项实测回归（每一条都是真复现过的故障）
+node scripts/revert-semantics.mjs # 4 项回滚语义（没动过 / 改过 / 缺账本）
 ```
 
 23 项：提示词解析、TOML 受管块位置、受管块幂等、三引号转义、AGENTS.md 往返、shim 接管与字节级还原、apply→全层就位、`--no-*` 开关、空 config 插入、预设切换、**二次 apply 不污染备份**、`--diff` 表格、版本解析、**`*nix` 全局布局识别**、**探针四项（全中 / 缺键 / clap 参数名 / 版本后缀）**。
@@ -224,6 +225,7 @@ node scripts/compat-scan.mjs --binary <另一份 codex.exe>
 | --- | --- | --- |
 | `0.163.0` | 本机抓包 + `compat-scan` | 14/14 探针命中 |
 | `0.166.0` | 隔离安装 + `--verify --codex-js` + `--diff` | 6/6 断言通过，14/14 探针命中 |
+| `0.167.0` | 巡检自动发现 + 本地隔离复核 | 6/6 断言通过，14/14 探针命中 |
 
 ```bash
 # 上游发新版，十分钟判断还能不能用：
@@ -243,9 +245,13 @@ node bin/codex-purge.js --diff   --codex-js <新版>/bin/codex.js
 
 ```
 条款一  改写前必有原件：config.toml / AGENTS.md / 启动器 → <file>.codexpurge.bak
-条款二  还原必须字节一致：--revert 后 md5sum 与原件相同（selftest 断言，实机复核）
-条款三  自家产物不当原件：已带 codex-purge 标记的文件不再备份（防二次 apply 污染）
+条款二  没动过就字节还原：--revert 后 md5sum 与原件相同（selftest 断言，实机复核）
+条款三  改过就只摘块：apply 之后你手工改过该文件 → 只移除受管块并还原被注释的键，保留你的编辑
+条款四  自家产物不当原件：已带 codex-purge 标记的文件不再备份（防二次 apply 污染）
 ```
+
+条款三靠 `$CODEX_HOME/codex-purge/state.json` 这份账本：apply 时记下每个受管文件的 sha256，
+`--revert` 前比对。`--status` 会把漂移的文件列出来，并说明这次回滚会走哪条语义。
 
 实机复核（Windows）：
 

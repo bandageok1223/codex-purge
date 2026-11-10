@@ -9,8 +9,34 @@
 | --- | --- | --- |
 | `0.163.0` | 本机抓包 + `compat-scan` | 14/14 补丁依赖命中 |
 | `0.166.0` | 隔离安装 + `verify --codex-js` + `diff` | 6/6 断言通过，14/14 探针命中 |
+| `0.167.0` | 上游巡检自动发现（CI 内 `verify` 退出码 0）+ 本地隔离复核 | 6/6 断言通过，14/14 探针命中 |
 
 ## [Unreleased]
+
+## [0.1.5] — 2026-11-10
+
+### Fixed
+
+- **`--revert` 会吞掉 apply 之后的用户编辑**。原先一律从 `.codexpurge.bak` 整份还原：apply 后你在 `config.toml` 里新加的 `[projects."…"]`、在 `AGENTS.md` 里补的规则，回滚时全部消失（实测复现，见 `scripts/revert-semantics.mjs`）。
+
+### Added
+
+- `$CODEX_HOME/codex-purge/state.json` 账本：记录 apply 之后每个受管文件的 sha256。
+- `--revert` 双语义：
+  - 文件**没动过** → 字节级还原（原行为）；
+  - 文件**改过** → 只摘受管块，并把被注释的原键（如 `approval_policy = "on-request"`）还原，保留你的改动，同时给出一条提示。
+- `--status` 新增「改动漂移」：列出 apply 之后被改过的文件，并说明 revert 会走哪种语义。
+- `scripts/revert-semantics.mjs`：4 条回滚语义回归（用户改 config / 用户改 AGENTS / 未改动字节还原 / 缺账本向后兼容），已接进 CI。
+- `npm test` 一条命令跑完三套：`selftest`(23) + `regressions`(9) + `revert-semantics`(4)。
+
+### Changed
+
+- 移除受管块时顺便收拾接缝处多余的空行；`insertManagedBlock` → `removeManagedBlock` → `restoreCommentedKeys` 现在是无损往返（无备份路径也字节一致）。
+
+### Verified
+
+- **上游 0.167.0 仍可用**：这一条是 `upstream-watch` 自己在 CI 里发现的（`verify` 退出码 0），随后本地隔离安装复核：二进制 369,062,704 字节，14/14 探针命中（`model_instructions_file` 偏移移到 `284131415`），`--verify` 6/6。
+- **巡检失败分支真实跑通**：临时分支注入一个永不存在探针 → 真实 GitHub 上自动创建 issue（标签 `upstream`，正文含缺失探针 JSON 与失败断言），验证后已关闭删除。
 
 ## [0.1.4] — 2026-11-06
 
