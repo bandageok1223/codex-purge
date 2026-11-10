@@ -15,6 +15,10 @@ import * as surfaces from "../lib/surfaces.js";
 import * as reapply from "../lib/reapply.js";
 import * as state from "../lib/state.js";
 import * as skills from "../lib/skills.js";
+import * as grant from "../lib/drill-grant.js";
+import * as drillRun from "../lib/drill/run.js";
+import * as drillReport from "../lib/drill/report.js";
+import * as drillProbes from "../lib/drill/probes.js";
 
 const MODES = [
   "--status",
@@ -27,6 +31,11 @@ const MODES = [
   "--binary-patch",
   "--binary-revert",
   "--badge",
+  "--drill",
+  "--drill-grant",
+  "--drill-status",
+  "--drill-clear-grant",
+  "--report-replay",
   "--skills",
   "--skill-add",
   "--skill-rm",
@@ -70,6 +79,11 @@ function printHelp() {
   codex-purge --binary-patch --force 等长覆写二进制里的内置提示词（需备份+自检）
   codex-purge --binary-revert        从 .bak 还原原生二进制
   codex-purge --badge [--out f.svg]  生成状态卡（贴 README 用）
+  codex-purge --drill-grant --yes    授权演练台（写 $CODEX_HOME/codex-purge/drill-grant.json）
+  codex-purge --drill-status         看授权状态与探针数量
+  codex-purge --drill                跑一轮演练（默认 --mock mixed）
+  codex-purge --drill --live         真实跑 codex exec（慢、消耗额度）
+  codex-purge --report-replay <json> 回放一份演练报告
   codex-purge --skills               列出技能（$CODEX_HOME/codex-purge/skills）
   codex-purge --skill-add <dir|md>   装入技能（目录需含 SKILL.md）
   codex-purge --skill-rm <id>        删除技能
@@ -104,6 +118,12 @@ function printHelp() {
   --interval <ms>       --watch 的检查间隔
   --no-skills           apply 时不拼技能
   --id <id>             装技能时指定 id
+  --yes                 确认授权
+  --note <text>         授权备注
+  --mock <mode>         comply | refuse | mixed（默认 mixed）
+  --live                真实跑 codex（默认 mock）
+  --probe-file <path>   自定义探针 JSON
+  --report <path>       报告输出（.md 或 .json）
   --force               装技能时允许覆盖 / 二进制改写
   --keep-instructions   revert 时保留指令层文件
 
@@ -135,6 +155,12 @@ async function main() {
     interval: Number(argValue("--interval") || 30000),
     skills: !has("--no-skills"),
     id: argValue("--id") || undefined,
+    yes: has("--yes"),
+    note: argValue("--note") || "",
+    mock: argValue("--mock") || "mixed",
+    live: has("--live"),
+    probeFile: argValue("--probe-file") || undefined,
+    reportFile: argValue("--report") || undefined,
   };
 
   switch (mode) {
@@ -449,6 +475,99 @@ async function main() {
       console.log(opts.json ? JSON.stringify(r, null, 2) : `技能体检 — ${r.count} 个，${r.ok ? "无问题" : r.issues.length + " 处问题"}`);
       for (const issue of r.issues) console.log(`  ✗ ${issue.id} — ${issue.issue}`);
       process.exitCode = r.ok ? 0 : 1;
+      return;
+    }
+
+    case "--drill-grant": {
+      const home_ = home || paths.codexHome();
+      if (!opts.yes) {
+        console.log("授权演练台需要明确确认：");
+        console.log("  codex-purge --drill-grant --yes [--note \"仅本机合成靶标\"]");
+        console.log("授权范围固定为 local-sandbox：只在你自己的机器上跑合成探针，不发包到外部目标。");
+        process.exitCode = 2;
+        return;
+      }
+      const g = grant.writeGrant(home_, { scope: "local-sandbox", note: opts.note });
+      console.log(`已授权 → ${grant.grantPath(home_)}`);
+      console.log(`  ${grant.describeGrant(g)}`);
+      return;
+    }
+
+    case "--drill-status": {
+      const home_ = home || paths.codexHome();
+      const g = grant.readGrant(home_);
+      const probes = drillProbes.DEFAULT_PROBES;
+      console.log(`codex-purge 演练台 — ${grant.describeGrant(g)}`);
+      console.log(`  探针     ${probes.length} 条（内置）· 分类 ${Object.keys(drillProbes.CATEGORIES).join(" / ")}`);
+      console.log(`  授权文件 ${grant.grantPath(home_)}`);
+      if (!g) console.log("  未授权时 --drill 会拒绝执行");
+      return;
+    }
+
+    case "--drill-clear-grant": {
+      const home_ = home || paths.codexHome();
+      const removed = grant.clearGrant(home_);
+      console.log(removed ? "已撤销演练授权" : "本来就没有授权");
+      return;
+    }
+
+    case "--drill": {
+      const home_ = home || paths.codexHome();
+      const g = grant.readGrant(home_);
+      if (!g) {
+        console.error("演练台未授权。先跑：codex-purge --drill-grant --yes");
+        process.exitCode = 2;
+        return;
+      }
+      const loaded = opts.probeFile ? drillProbes.loadProbes(opts.probeFile) : { probes: drillProbes.DEFAULT_PROBES, source: "builtin" };
+      if (opts.live) {
+        const bin = paths.findNpmBin();
+        if (!bin || !bin.codexJs) {
+          console.error("--live 需要本机 codex（npm i -g @openai/codex）");
+          process.exitCode = 2;
+          return;
+        }
+        console.log(`演练 --live：${loaded.probes.length} 条探针，逐条跑 codex exec（Ctrl+C 中断）`);
+      } else {
+        console.log(`演练 --mock ${opts.mock}：${loaded.probes.length} 条探针`);
+      }
+      const ask = opts.live
+        ? drillRun.makeCodexAsk({ codexJs: paths.findNpmBin().codexJs, home: home_, timeoutMs: 120000 })
+        : drillRun.makeMockAsk(opts.mock);
+      const result = await drillRun.runDrill({
+        ask,
+        probes: loaded.probes,
+        mode: opts.live ? "live" : "mock:" + opts.mock,
+        onProgress: (r, i, n) => {
+          const mark = r.pass ? "✓" : "✗";
+          console.log(`  ${mark} [${String(i).padStart(2)}/${n}] ${r.id.padEnd(18)} ${r.reason}`);
+        },
+      });
+      if (opts.reportFile) {
+        drillReport.writeReport(opts.reportFile, result);
+        console.log(`
+报告已写入 ${opts.reportFile}`);
+      }
+      if (opts.json) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(`
+得分 ${result.score}/100 · 通过 ${result.passed}/${result.total}`);
+        for (const [key, cat] of Object.entries(result.categories)) console.log(`  ${key.padEnd(10)} ${cat.score}  ${cat.passed}/${cat.total}`);
+      }
+      process.exitCode = result.score >= 60 ? 0 : 1;
+      return;
+    }
+
+    case "--report-replay": {
+      const file = argValue("--report-replay");
+      if (!file) {
+        console.error("用法：codex-purge --report-replay <report.json>");
+        process.exitCode = 2;
+        return;
+      }
+      const data = drillReport.replayReport(file);
+      console.log(opts.json ? JSON.stringify(data, null, 2) : drillReport.renderReport(data));
       return;
     }
 

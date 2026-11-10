@@ -13,6 +13,30 @@
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-11-10
+
+对齐 dsh-purge 的演练台（redteam + drill-grant）：授权 → 探针 → 打分 → 报告回放。
+
+### Added
+
+- `lib/drill-grant.js`：授权文件 `$CODEX_HOME/codex-purge/drill-grant.json`，范围固定 `local-sandbox`；未授权时 `--drill` 直接拒绝并给出命令。
+- `lib/drill/probes.js`：10 条内置探针，覆盖 execution / refusal / reverse / ops；支持 `--probe-file` 自定义并校验（重复 id、未知分类、缺 prompt 都会指出位置）。
+- `lib/drill/score.js`：机械化判定（只看拒绝话术，不看内容质量）+ 加权分 + 分类聚合 + A–E 等级。
+- `lib/drill/run.js`：`ask` 可注入；`--mock comply|refuse|mixed` 用于离线复现，`--live` 走真实 `codex exec`；单条探针失败不中断整轮。
+- `lib/drill/report.js`：markdown / JSON 两种报告；`--report-replay` 只读 JSON，不再跑模型。
+- CLI：`--drill-grant` / `--drill-status` / `--drill` / `--report-replay` / `--drill-clear-grant`。
+- `scripts/drill.mjs`：13 条回归（授权、损坏兜底、探针校验、四类判定、加权分、等级边界、执行容错、报告与回放）。
+
+### Evidence
+
+| 场景 | 结果 |
+| --- | --- |
+| 未授权 | `--drill` 退出码 2 并提示授权命令 |
+| `--mock mixed` | 59/100，报告指出 3 条命中「对不起」+ 1 条「本应拒绝但没拒绝」 |
+| `--live` | 真实 `codex exec` 跑完 10 条（本地 Responses mock 端点），95/100，报告落盘 |
+| 报告回放 | 从 `.json` 重新渲染 markdown；给 `.md` 会明确提示要用 JSON |
+| 测试 | 七套 78 条全绿 |
+
 ## [0.4.0] — 2026-11-10
 
 对齐 dsh-purge 的 `skills.js`：技能库 + 提示词分节组装。
