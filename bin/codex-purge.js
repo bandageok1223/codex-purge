@@ -31,6 +31,12 @@ function has(flag) {
   return process.argv.includes(flag);
 }
 
+function printRevertOp(op) {
+  const action = op.action || (op.restored ? "restore" : "skip");
+  const extra = [op.reason, op.note].filter(Boolean).join("；");
+  console.log(`  ${String(op.id ?? 0).padStart(2)} ${action.padEnd(7)} ${op.file || ""}${extra ? ` — ${extra}` : ""}`);
+}
+
 function printHelp() {
   const presets = prompt.listPresets();
   console.log(`codex-purge 用法 / usage:
@@ -41,6 +47,7 @@ function printHelp() {
   codex-purge --diff                 前后对照（同一 prompt，未清洗 vs 已清洗）
   codex-purge --status --json        机器可读状态
   codex-purge --revert               回滚（shim 还原、受管块摘除、profile 与指令层删除）
+  codex-purge --revert --dry-run     只列回滚计划，不改任何文件
   codex-purge --uninstall            回滚并删除 \$CODEX_HOME/codex-purge 目录
   codex-purge --edit                 编辑指令层后重新写入
   codex-purge --swap <preset>        切换提示词预设（见 --prompts）
@@ -55,7 +62,8 @@ function printHelp() {
   --flags "<flags>"     shim 注入的参数（默认: -p codex-purge --dangerously-bypass-approvals-and-sandbox）
   --home <dir>          覆盖 CODEX_HOME
   --codex-js <path>     verify/diff 指定另一份 codex 启动器（测上游新版）
-  --json                机器可读输出（status / verify / diff）
+  --json                机器可读输出（status / verify / diff / revert）
+  --dry-run             revert / uninstall 只看计划，不落盘
   --keep-instructions   revert 时保留指令层文件
 
 预设 / presets: ${presets.length ? presets.join(", ") : "(无)"}
@@ -77,6 +85,7 @@ async function main() {
     codexJs: argValue("--codex-js") || undefined,
     json: has("--json"),
     timeoutMs: Number(argValue("--timeout") || 30000),
+    dryRun: has("--dry-run"),
   };
 
   switch (mode) {
@@ -120,17 +129,33 @@ async function main() {
     }
 
     case "--revert": {
-      const report = core.revert(opts);
-      console.log("codex-purge revert");
-      for (const op of report.ops) {
-        const action = op.action || (op.restored ? "restore" : "skip");
-        console.log(`  ${String(op.id ?? 0).padStart(2)} ${action.padEnd(7)} ${op.file || ""}${op.skipped ? ` — ${op.skipped}` : ""}`);
+      const report = core.revert({ ...opts, dryRun: opts.dryRun });
+      if (opts.json) {
+        console.log(JSON.stringify(report, null, 2));
+        return;
       }
+      if (report.dry_run) {
+        console.log("codex-purge revert --dry-run（只列计划，不改任何文件）");
+        for (const op of report.ops) printRevertOp(op);
+        console.log("");
+        console.log(`  账本：${report.has_ledger ? "有（按漂移判定语义）" : "无（退回备份还原）"}`);
+      } else {
+        console.log("codex-purge revert");
+        for (const op of report.ops) printRevertOp(op);
+      }
+      for (const w of report.warnings || []) console.log(`  ! ${w}`);
       if (!report.ops.length) console.log("  没有可回滚的内容");
       return;
     }
 
     case "--uninstall": {
+      if (opts.dryRun) {
+        const plan = core.revert({ ...opts, dryRun: true });
+        console.log("codex-purge uninstall --dry-run（只列计划）");
+        for (const op of plan.ops) printRevertOp(op);
+        console.log(`  0  rm -rf  ${paths.purgeDir(home || paths.codexHome())}`);
+        return;
+      }
       const report = core.uninstall(opts);
       console.log("codex-purge uninstall");
       for (const op of report.ops) {

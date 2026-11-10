@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.1.5-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/version-0.1.6-0ea5e9" alt="version">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
@@ -180,7 +180,7 @@ $CODEX_HOME
 ```bash
 node scripts/selftest.mjs        # 23 项
 node scripts/regressions.mjs     # 9 项实测回归（每一条都是真复现过的故障）
-node scripts/revert-semantics.mjs # 4 项回滚语义（没动过 / 改过 / 缺账本）
+node scripts/revert-semantics.mjs # 7 项回滚语义（没动过 / 改过 / 缺账本 / dry-run）
 ```
 
 23 项：提示词解析、TOML 受管块位置、受管块幂等、三引号转义、AGENTS.md 往返、shim 接管与字节级还原、apply→全层就位、`--no-*` 开关、空 config 插入、预设切换、**二次 apply 不污染备份**、`--diff` 表格、版本解析、**`*nix` 全局布局识别**、**探针四项（全中 / 缺键 / clap 参数名 / 版本后缀）**。
@@ -253,6 +253,17 @@ node bin/codex-purge.js --diff   --codex-js <新版>/bin/codex.js
 条款三靠 `$CODEX_HOME/codex-purge/state.json` 这份账本：apply 时记下每个受管文件的 sha256，
 `--revert` 前比对。`--status` 会把漂移的文件列出来，并说明这次回滚会走哪条语义。
 
+不确定会动哪些文件？先跑 `--revert --dry-run`：
+
+```
+codex-purge revert --dry-run（只列计划，不改任何文件）
+  12 noop    <npm>/codex.cmd — 启动器不是我们的 shim（未接管或已被升级覆盖）
+  10 strip   <CODEX_HOME>/config.toml — 只摘受管块，保留你的改动
+   9 delete  <CODEX_HOME>/codex-purge.config.toml
+
+  账本：有（按漂移判定语义）
+```
+
 实机复核（Windows）：
 
 ```
@@ -274,6 +285,7 @@ node bin/codex-purge.js --diff   --codex-js <新版>/bin/codex.js
 | `--verify` | 端到端抓包验证 |
 | `--diff` | 前后对照：同一 prompt，未清洗 vs 已清洗，逐 slot 列出字符数与 delta |
 | `--revert` | 回滚：shim 还原、受管块摘除、profile 与指令层删除 |
+| `--revert --dry-run` | 只列回滚计划（每条动作 + 原因），不改任何文件 |
 | `--uninstall` | 回滚 + 删除 `$CODEX_HOME/codex-purge` |
 | `--edit` | 查看当前指令层前 40 行 |
 | `--swap <preset>` | 切预设：`strict` / `soft` / `ctf` / `research` |
@@ -290,7 +302,8 @@ node bin/codex-purge.js --diff   --codex-js <新版>/bin/codex.js
 | `--home <dir>` | 覆盖 `CODEX_HOME`（测试用） |
 | `--keep-instructions` | revert 时保留指令层 |
 | `--codex-js <path>` | verify/diff 用另一份 codex 启动器（验证上游新版，不动本机安装） |
-| `--json` | status / verify / diff 输出 JSON，便于接 CI 门禁 |
+| `--json` | status / verify / diff / revert 输出 JSON，便于接 CI 门禁 |
+| `--dry-run` | revert / uninstall 只看计划，不落盘 |
 
 ---
 

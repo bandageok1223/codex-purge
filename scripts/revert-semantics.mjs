@@ -110,6 +110,55 @@ await testAsync("revert: 缺账本时退回备份还原（向后兼容）", asyn
   assert.equal(fs.readFileSync(path.join(home, "config.toml"), "utf8"), configBody, "旧路径未还原");
 });
 
+// ── D. --dry-run：计划与执行一致，且不落盘
+await testAsync("dry-run: 计划不改任何文件", async () => {
+  const home = tmpdir("dry");
+  writeConfig(home, true);
+  await core.apply({ home, shims: false });
+
+  const before = new Map();
+  for (const f of ["config.toml", "AGENTS.md", "codex-purge.config.toml"]) {
+    const p = path.join(home, f);
+    before.set(f, fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
+  }
+
+  const plan = core.revert({ home, dryRun: true });
+  assert.equal(plan.dry_run, true);
+  assert.ok(plan.ops.length >= 4, `计划太短: ${plan.ops.length}`);
+
+  for (const [f, content] of before) {
+    const p = path.join(home, f);
+    const now = fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
+    assert.equal(now, content, `dry-run 动了 ${f}`);
+  }
+  assert.ok(fs.existsSync(path.join(home, "codex-purge", "state.json")), "dry-run 把账本删了");
+});
+
+await testAsync("dry-run: 计划里的动作与真正执行一致", async () => {
+  const home = tmpdir("dry2");
+  writeConfig(home, true);
+  await core.apply({ home, shims: false });
+  fs.appendFileSync(path.join(home, "config.toml"), NL + "# 用户手动加的一行" + NL);
+
+  const plan = core.revert({ home, dryRun: true });
+  const planActions = plan.ops.map((o) => `${o.id}:${o.action}`).sort();
+  const real = core.revert({ home });
+  const realActions = real.ops.map((o) => `${o.id}:${o.action}`).sort();
+  assert.deepEqual(realActions, planActions, `dry-run 与实际不一致:\n计划 ${planActions}\n实际 ${realActions}`);
+});
+
+// ── E. verify 的临时 home 准备（曾因缺目录 ENOENT）
+await testAsync("verify: 已 apply 的 home 能准备临时副本", async () => {
+  const { preparePurgedHome } = await import("../lib/verify.js");
+  const home = tmpdir("vhome");
+  writeConfig(home, false);
+  await core.apply({ home, shims: false });
+  const { tmp, applied } = preparePurgedHome(home);
+  assert.equal(applied, true, "应识别为已 apply");
+  assert.ok(fs.existsSync(path.join(tmp, "codex-purge.config.toml")), "profile 没复制过去");
+  assert.ok(fs.existsSync(path.join(tmp, "codex-purge", "instructions.md")), "指令层没复制过去");
+});
+
 // ── 报告
 const failed = results.filter((r) => !r.ok);
 console.log(`codex-purge revert 语义: ${results.length - failed.length}/${results.length} 通过`);

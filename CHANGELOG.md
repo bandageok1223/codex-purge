@@ -13,6 +13,23 @@
 
 ## [Unreleased]
 
+## [0.1.6] — 2026-11-10
+
+### Added
+
+- `--revert --dry-run`：先把回滚计划列出来（每条动作、是否保留用户改动、为什么 noop），不落盘。`--uninstall --dry-run` 同样可用；两者都支持 `--json`。
+- `lib/revert-plan.js`：把「判断」和「执行」拆开。`revert` 现在先出计划再执行，**dry-run 与实际执行共用同一份判断**，不会出现「看到一套、执行另一套」。
+- `--verify` 会带上真实 `$CODEX_HOME` 的漂移信息：若文件在 apply 之后被手工改过，输出里会明确提示「本次验证取的是当前内容」，避免把用户改动误当成 apply 的产物。
+
+### Fixed
+
+- **`--verify --home <已 apply 的目录>` 直接崩**：临时副本准备时没建 `codex-purge/` 子目录，`copyFileSync` 报 ENOENT。现在会先建目录。
+- **回滚计划会误还原启动器**：未接管 shim（`--no-shims`）或 shim 已被 npm 升级覆盖时，原计划仍拿旧 `.bak` 去还原，会把新启动器打回旧版。现在只有「当前确实是我们的 shim」才计划还原，其余标为 `noop` 并说明原因。
+
+### Changed
+
+- `scripts/revert-semantics.mjs` 4 → **7 条**：新增 dry-run 无副作用、dry-run 与实际动作一致、verify 临时副本准备三条。
+
 ## [0.1.5] — 2026-11-10
 
 ### Fixed

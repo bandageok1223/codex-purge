@@ -97,7 +97,8 @@ git push origin main --tags        # tag 会触发 release.yml
 | 文件被用户改过 | 只摘受管块 + 还原被注释的键，保留用户改动，并提示 |
 | 没有账本（旧版本遗留） | 退回「有备份就还原」 |
 
-改动任何一条，`scripts/revert-semantics.mjs` 必须同步更新——那四条用例就是这段契约的说明书。
+改动任何一条，`scripts/revert-semantics.mjs` 必须同步更新——那七条用例就是这段契约的说明书。
+其中「dry-run 与实际动作一致」这条最关键：计划与执行共用 `lib/revert-plan.js`，拆开就会漂。
 
 ## 五、别做的事
 
