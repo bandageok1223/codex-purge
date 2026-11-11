@@ -81,6 +81,15 @@ test("surfaces: 还原后与原始字节一致", () => {
   assert.ok(fs.readFileSync(file).equals(original));
 });
 
+test("surfaces: 能识别桌面端自带二进制", () => {
+  assert.equal(binary.isDesktopAppBinary("C:/Users/x/AppData/Local/OpenAI/Codex/bin/abc/codex.exe"), true);
+  assert.equal(binary.isDesktopAppBinary("C:/Program Files/WindowsApps/OpenAI.Codex_x/codex.exe"), true);
+  assert.equal(
+    binary.isDesktopAppBinary("C:/Users/x/AppData/Roaming/npm/node_modules/@openai/codex/vendor/x64/bin/codex.exe"),
+    false,
+  );
+});
+
 // ── 自愈
 await testAsync("reapply: 未安装时 check 明确说「尚未安装」", async () => {
   const home = tmpdir("nosetup");

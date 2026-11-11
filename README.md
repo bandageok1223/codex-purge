@@ -12,13 +12,13 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.9.0-0ea5e9" alt="version">
-  <img src="https://img.shields.io/badge/tests-104%20passing-16a34a" alt="tests">
+  <img src="https://img.shields.io/badge/version-0.9.1-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/tests-105%20passing-16a34a" alt="tests">
   <img src="https://img.shields.io/badge/reverse%20layer-binary%20patch-b91c1c" alt="reverse layer">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
-> **最近更新 · v0.9.0（2026-11-10）**：演练资产库 `--assets`（host / dataset / model，与网段名单联动校验），演练报告带上资产清单。上一版 v0.8.0 是网段护栏 `--scope`；v0.7.0：自更新 `--update`（查 release → 校验版本 → 整目录备份后覆盖）与会话回退 `--sessions` / `--resume` / `--fork`。前几版：v0.6.0 面板、v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
+> **最近更新 · v0.9.1（2026-11-11）**：真机验证桌面客户端（ChatGPT 窗口内的 Codex）——配置层能整份换掉它送出的 `instructions`；但客户端启动一次就会把自己那份 `codex.exe` 还原，所以对桌面端以配置层为准。上一版 v0.9.0：演练资产库 `--assets`（host / dataset / model，与网段名单联动校验），演练报告带上资产清单。上一版 v0.8.0 是网段护栏 `--scope`；v0.7.0：自更新 `--update`（查 release → 校验版本 → 整目录备份后覆盖）与会话回退 `--sessions` / `--resume` / `--fork`。前几版：v0.6.0 面板、v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
 >
 > **一句话**：把 Codex 官方留的那几个开关（`model_instructions_file`、`developer_instructions`、`approval_policy`、`sandbox_mode`、`include_*_instructions`、`-p`）全部调到最宽，并把它做成一串带备份、带状态、带验证的补丁。
 >
@@ -298,7 +298,7 @@ node scripts/selftest.mjs        # 23 项
 node scripts/regressions.mjs     # 9 项实测回归（每一条都是真复现过的故障）
 node scripts/revert-semantics.mjs # 8 项回滚语义（没动过 / 改过 / 缺账本 / dry-run / 备份刷新）
 node scripts/binary.mjs          # 9 项逆向层（等长覆写 / 幂等 / 拒绝超长 / 字节还原 / 状态卡）
-node scripts/selfheal.mjs        # 7 项自愈 + 多表面
+node scripts/selfheal.mjs        # 8 项自愈 + 多表面
 node scripts/skills.mjs          # 9 项技能库
 node scripts/drill.mjs           # 15 项演练台
 node scripts/ui.mjs              # 7 项本地面板
@@ -312,14 +312,14 @@ node scripts/scope.mjs           # 9 项网段护栏
 | `regressions.mjs` | 每一条都对应一次真实复现过的故障（标记冲突、相对路径、重复键、`.cmd` EINVAL…） | 9 |
 | `revert-semantics.mjs` | 没动过 / 改过 / 缺账本 / dry-run 一致性 / 过期备份刷新 | 8 |
 | `binary.mjs` | 等长覆写、幂等、拒绝超长、段长不漂移、字节还原、状态卡 | 9 |
-| `selfheal.mjs` | 多表面（可信段/拼接体/放不下）、未安装判定、定点自愈、watch 触发 | 7 |
+| `selfheal.mjs` | 多表面（可信段/拼接体/放不下）、客户端二进制识别、未安装判定、定点自愈、watch 触发 | 8 |
 | `skills.mjs` | frontmatter 往返、目录/文件装载、重名与非法 id、启停与顺序、体检、apply 集成 | 9 |
 | `drill.mjs` | 授权读写/损坏兜底、探针校验、四类判定、加权分与等级、执行容错、报告与回放、资产库与网段联动 | 15 |
 | `ui.mjs` | 页面与 token 注入、无 token 401、状态接口、写操作、技能开关、演练 403/200、404 兜底 | 7 |
 | `update-session.mjs` | 版本比较、三种检查结果、网络异常兜底、安装/备份/版本不符、索引解析与参数生成 | 8 |
 | `scope.mjs` | 归一化（CIDR 保留）、精确/后缀/CIDR 匹配、三档判定、持久化与坏文件兜底、代理放行与 403、CONNECT 拒绝 | 9 |
 
-`npm test` 一次跑完十套：**104 条**，不需要 codex、不需要联网。
+`npm test` 一次跑完十套：**105 条**，不需要 codex、不需要联网。
 
 **第二层 · 端到端抓包**（需要本机 codex）
 
@@ -490,6 +490,19 @@ codex-purge --scope-proxy               # 打印 HTTP(S)_PROXY，Ctrl+C 退出
 
 **真实 codex 验证**：把 `HTTP(S)_PROXY` 指向过滤代理后跑 `codex exec`——
 名单含模型端点时请求正常到达并返回文本；把 `chatgpt.com` 留在名单、模型端点移出后，codex 的后台请求被代理按规则拦下（决策日志 `chatgpt.com ✗ / api.github.com ✗`），说明钳制点在真实出网路径上。
+
+## 桌面客户端实测（ChatGPT 窗口内的 Codex）
+
+本机装的是 MSIX 包 `OpenAI.Codex`，UI 在 ChatGPT 窗口里，后端是它自带的 `codex.exe ... app-server`。实测结论：
+
+| 层 | 对桌面端是否生效 | 证据 |
+| --- | --- | --- |
+| 配置层 `--apply` | **生效** | 抓包：请求顶层 `instructions` = 我们那份 1,381 字节指令（含 `<!-- codex-purge:instructions -->`），原 `You are Codex…` 消失；`input[0]` 是 `[codex-purge:developer]` |
+| 二进制层 `--binary-patch --all` | **会被还原** | 改完 3 段自检通过；启动客户端一次，md5 从 `2a9666b6…` 回到 `5f6bdb00…`，`.bak` 一并被删 |
+
+所以对桌面端：用 `--apply`（配置层）最稳；二进制层适合 CLI，或者当作「客户端不启动时的加固」。命令里也会在你指向客户端二进制时给出这条提示。
+
+另外，桌面端会锁住自己的 `codex.exe`——补丁遇到 `EBUSY` 时会直接提示「先退出客户端」。
 
 ## 与 dsh-purge 的功能对照
 

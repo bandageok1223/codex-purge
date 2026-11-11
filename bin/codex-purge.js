@@ -383,6 +383,11 @@ async function main() {
       });
       const text = binary.ensureBinarySentinel(resolved.text);
 
+      if (binary.isDesktopAppBinary(target)) {
+        console.log("提示：这是 Codex 桌面端自带的二进制。实测客户端启动一次就会把它还原（并删掉 .bak）；");
+        console.log("      对桌面端，持续生效的是配置层（--apply 写进去的 model_instructions_file）。");
+      }
+
       if (opts.all) {
         const before = binary.extractPrompt(target);
         const r = surfaces.patchAllSurfaces(target, text);

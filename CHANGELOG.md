@@ -13,6 +13,33 @@
 
 ## [Unreleased]
 
+## [0.9.1] — 2026-11-11
+
+真机验证桌面客户端（ChatGPT 窗口内的 Codex），并把结论写进工具行为。
+
+### Investigated
+
+本机为 MSIX 包 `OpenAI.Codex_26.908.4834.0`；UI 在 ChatGPT 窗口，后端是它自带的
+`%LOCALAPPDATA%/OpenAI/Codex/bin/<hash>/codex.exe ... app-server`（297,858,352 字节，v0.163.0，
+同样含三处可写提示词段）。
+
+| 层 | 结论 | 证据 |
+| --- | --- | --- |
+| 配置层 | **生效** | 抓包：顶层 `instructions` = 我们的 1,381 字节指令（含哨兵），原 `You are Codex…` 消失；`input[0]` 为 `[codex-purge:developer]` |
+| 二进制层 | **被客户端还原** | 改完 3 段自检 `3/3 ✓` 且总长不变；启动客户端一次后 md5 由 `2a9666b6…` 回到 `5f6bdb00…`，`.bak` 被删 |
+
+### Added
+
+- `isDesktopAppBinary()`：识别 `%LOCALAPPDATA%/OpenAI/Codex/bin/**` 与 `WindowsApps/**` 下的二进制。
+- `--binary-patch` 指向客户端二进制时打印提示：客户端启动会还原，持续生效的是配置层。
+- 多表面写入遇到 `EBUSY` 时给出可执行提示（先退出 Codex 桌面端），不再抛裸 errno。
+- `scripts/selfheal.mjs` 增 1 条（客户端二进制识别），套件 7 → 8。
+
+### Verified cleanup
+
+验证期间对真实环境做过 `--apply` 与二进制改写，结束后已复原：`config.toml` 内容回到授权前状态（桌面端自身追加的
+project trust 记录除外）、`--check` 显示「尚未安装」、`AGENTS.md` 4,985 字节且无我们的标记、客户端二进制 md5 与原件一致。
+
 ## [0.9.0] — 2026-11-10
 
 补齐演练台的最后一块：资产库（对应 dsh-purge redteam 的资产表）。
