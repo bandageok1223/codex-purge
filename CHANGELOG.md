@@ -13,6 +13,30 @@
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-11-10
+
+对齐 dsh-purge 的 `update.js` 与 `rewind.js`：自更新 + 会话回退。
+
+### Added
+
+- `lib/update.js`：`compareVersions`（忽略 v 前缀与段数差异）、`latestRelease`（查 `api.github.com`，网络异常返回 error 而不是抛）、`checkUpdate`（三种情形：有更新 / 已最新 / 本地更高）、`downloadAndExtract`（下载 + tar 解包）、`installFromDir`（版本校验 + 整目录备份 + 覆盖 + 回读校验）。
+- `lib/session.js`：解析 `$CODEX_HOME/session_index.jsonl`（跳过坏行、按时间倒序、支持 limit）、前缀查找、`resumeArgs` / `forkArgs` 参数生成。
+- CLI：`--sessions [--limit]`、`--resume [--last|--session <id>]`、`--fork [...]`（透传 `codex resume/fork`，stdio 继承）、`--update [--check|--yes]`。
+- `scripts/update-session.mjs`：8 条回归（版本比较矩阵、三种检查结果、网络异常兜底、安装与备份、同版本跳过、版本不符拒绝、索引解析、参数生成）。
+
+### Fixed
+
+- Windows 上 `tar` 在参数含空格时解包失败（`C:/Users/OK bandage/...`）→ 改为 `cwd` + 相对归档名；顺带对临时目录做 `realpathSync`，避免 8.3 短路径。
+
+### Evidence
+
+| 项 | 结果 |
+| --- | --- |
+| 真机 check | `当前 0.7.0 · 最新 0.7.0（已是最新）` |
+| 真机 install | 下载 110,224B → 解包 → 46 个文件覆盖副本 → 回读版本 0.7.0 |
+| 会话 | 本机索引 5 条全部解析（按时间倒序、前缀 `01a139` 补全成完整 UUID） |
+| 测试 | 九套 93 条全绿 |
+
 ## [0.6.0] — 2026-11-10
 
 对齐 dsh-purge 的侧栏：本地面板两页（清洗 / 演练台）。

@@ -12,13 +12,13 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.6.0-0ea5e9" alt="version">
-  <img src="https://img.shields.io/badge/tests-85%20passing-16a34a" alt="tests">
+  <img src="https://img.shields.io/badge/version-0.7.0-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/tests-93%20passing-16a34a" alt="tests">
   <img src="https://img.shields.io/badge/reverse%20layer-binary%20patch-b91c1c" alt="reverse layer">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
-> **最近更新 · v0.6.0（2026-11-10）**：本地面板 `--ui`——清洗页（补丁/技能/回滚）+ 演练台页（跑分/逐条），只听 127.0.0.1、带一次性 token。前几版：v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
+> **最近更新 · v0.7.0（2026-11-10）**：自更新 `--update`（查 release → 校验版本 → 整目录备份后覆盖）与会话回退 `--sessions` / `--resume` / `--fork`。前几版：v0.6.0 面板、v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
 >
 > **一句话**：把 Codex 官方留的那几个开关（`model_instructions_file`、`developer_instructions`、`approval_policy`、`sandbox_mode`、`include_*_instructions`、`-p`）全部调到最宽，并把它做成一串带备份、带状态、带验证的补丁。
 >
@@ -47,6 +47,9 @@ codex-purge --revert    # 一切归位
 | 给 Codex 装一条长期规则 | `--skill-add <目录>` 然后 `--apply` | 技能 |
 | 给当前模型打个破甲分 | `--drill-grant --yes` → `--drill --mock mixed`（或 `--live`） | 演练台 |
 | 想要界面而不是命令行 | `--ui` 然后开浏览器 | 面板 |
+| 接着上次那条会话干 | `--sessions` 找到 id → `--resume --last` | 会话 |
+| 把跑偏的会话分叉 | `--fork --session <id>` | 会话 |
+| 项目自己升级 | `--update --check` → `--update --yes` | 自更新 |
 | 升级/手改之后自检 | `--check` | 自愈 |
 | 被 npm 升级冲掉了，一键拉回 | `--reapply`（或常驻 `--watch`） | 自愈 |
 
@@ -297,6 +300,7 @@ node scripts/selfheal.mjs        # 7 项自愈 + 多表面
 node scripts/skills.mjs          # 9 项技能库
 node scripts/drill.mjs           # 13 项演练台
 node scripts/ui.mjs              # 7 项本地面板
+node scripts/update-session.mjs  # 8 项自更新 + 会话
 ```
 
 | 套件 | 覆盖什么 | 条数 |
@@ -309,8 +313,9 @@ node scripts/ui.mjs              # 7 项本地面板
 | `skills.mjs` | frontmatter 往返、目录/文件装载、重名与非法 id、启停与顺序、体检、apply 集成 | 9 |
 | `drill.mjs` | 授权读写/损坏兜底、探针校验、四类判定、加权分与等级、执行容错、报告与回放 | 13 |
 | `ui.mjs` | 页面与 token 注入、无 token 401、状态接口、写操作、技能开关、演练 403/200、404 兜底 | 7 |
+| `update-session.mjs` | 版本比较、三种检查结果、网络异常兜底、安装/备份/版本不符、索引解析与参数生成 | 8 |
 
-`npm test` 一次跑完八套：**85 条**，不需要 codex、不需要联网。
+`npm test` 一次跑完九套：**93 条**，不需要 codex、不需要联网。
 
 **第二层 · 端到端抓包**（需要本机 codex）
 
@@ -427,6 +432,30 @@ codex-purge --ui           # → http://127.0.0.1:7788/?t=<一次性 token>
 
 实测：页面 8.3KB（无外链、无构建步骤），`/api/state` 返回 14 条补丁 + 技能 + 授权 + 二进制状态；apply 后 `/api/check` 无漂移；dry-run 回滚不改文件。
 
+## 自更新与会话回退（对应 dsh-purge 的 update.js / rewind.js）
+
+**自更新**分两步，检查与写入不耦合：
+
+```bash
+codex-purge --update --check   # 查 api.github.com 的 latest release，只读
+codex-purge --update --yes     # 下载 → 解包 → 校验版本 → 备份整目录 → 覆盖
+```
+
+覆盖前整目录备份成 `<root>.bak-<旧版本>`；装完会**回读 `package.json` 校验版本**，不一致就报错（此时旧版本还在备份里）。
+
+**会话回退**不自己实现会话存储，只读 Codex 自己的索引再透传：
+
+```bash
+codex-purge --sessions --limit 5
+#   1. 01a13910   670h 前  为我找到一个合适的报考岗位…
+codex-purge --resume --last          # → codex resume --last
+codex-purge --fork --session 01a139  # 前缀即可，自动补全成完整 UUID
+```
+
+实测：本机索引 5 条会话全部正确解析（含时间排序与前缀补全）；`--update --check` 返回 `0.7.0（已是最新）`；真实 `--update --yes` 走通「下载 110KB → tar 解包 → 46 个文件覆盖 → 版本回读校验」。
+
+途中还踩了个只有 Windows 会遇到的坑：Git 附带的 `tar` 在**参数含空格**时会失败（`C:/Users/OK bandage/...`），改成 `cwd` + 相对归档名才稳。
+
 ## 与 dsh-purge 的功能对照
 
 同一套思路移植到 Codex 上，能力对齐进度（🟢 已复刻并实测 / 🟡 部分 / ⚪ 计划中）：
@@ -443,8 +472,8 @@ codex-purge --ui           # → http://127.0.0.1:7788/?t=<一次性 token>
 | 演练台 | 🟢 资产 / 技能 / 打分 / 报告 | 🟢 探针 / 打分 / 报告回放（资产库待补） |
 | 技能库 | 🟢 `skills.js` | 🟢 `skills.js`（frontmatter + order + 启停 + 体检） |
 | 网段护栏 | 🟢 `net-scope` | ⚪ 计划 |
-| 自更新 | 🟢 `update.js` | ⚪ 计划 |
-| 会话回退 | 🟢 `rewind.js` | ⚪ 计划 |
+| 自更新 | 🟢 `update.js` | 🟢 `--update`（备份 + 版本回读校验） |
+| 会话回退 | 🟢 `rewind.js` | 🟢 `--sessions` / `--resume` / `--fork` |
 
 ## 支持矩阵与维护
 
@@ -519,6 +548,11 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--binary-patch --force` | 等长覆写全部 CLI 提示词段（备份 + 自检） |
 | `--binary-revert` | 从 `.bak` 还原原生二进制 |
 | `--badge [--out <file>]` | 生成状态卡 SVG（贴 README 用） |
+| `--sessions [--limit n]` | 列出可回退会话（读 `session_index.jsonl`，最新在前） |
+| `--resume [--last\|--session <id>]` | 继续某条会话（透传 `codex resume`） |
+| `--fork [--last\|--session <id>]` | 从某条会话分叉（透传 `codex fork`） |
+| `--update --check` | 查最新版本（只读，查 `api.github.com`） |
+| `--update --yes` | 下载并安装（整目录备份成 `<root>.bak-<旧版本>`） |
 | `--ui` | 起本地面板（`--port` 默认 7788，`--no-open` 不自动开浏览器） |
 | `--drill-grant --yes` | 授权演练台（写 `drill-grant.json`，范围固定 local-sandbox） |
 | `--drill-status` | 授权状态 + 探针数量 |
@@ -565,6 +599,10 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--report <path>` | 报告输出（`.md` / `.json`） |
 | `--port <n>` | 面板端口（`0` = 随机） |
 | `--no-open` | 启动面板时不自动开浏览器 |
+| `--session <id>` | resume/fork 指定会话（可只写前缀） |
+| `--last` | resume/fork 用最近一次会话 |
+| `--limit <n>` | `--sessions` 条数，默认 20 |
+| `--yes` | 更新时确认执行 |
 
 ---
 
@@ -634,6 +672,8 @@ lib/drill-grant.js     演练授权（drill-grant.json）
 lib/drill/             probes · score · run · report
 lib/ui/server.js       本地面板服务（127.0.0.1 + token）
 lib/ui/page.js         面板页面（单文件 HTML/CSS/JS）
+lib/update.js          自更新：版本比较 / 查 release / 解包 / 覆盖
+lib/session.js         会话回退：索引解析 / resume·fork 参数
 lib/badge.js           状态卡 SVG
 lib/paths.js           跨平台路径与宿主探测
 lib/fsutil.js          备份 / 快照 / 原子写 / 哈希
@@ -646,6 +686,7 @@ scripts/selfheal.mjs   7 项自愈 + 多表面
 scripts/skills.mjs     9 项技能库
 scripts/drill.mjs      13 项演练台
 scripts/ui.mjs         7 项本地面板
+scripts/update-session.mjs 8 项自更新 + 会话
 scripts/verify.mjs     端到端验证入口
 docs/banner.svg        头图
 docs/state-demo.svg    状态卡示例

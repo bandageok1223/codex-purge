@@ -22,6 +22,8 @@ import * as drillRun from "../lib/drill/run.js";
 import * as drillReport from "../lib/drill/report.js";
 import * as drillProbes from "../lib/drill/probes.js";
 import * as uiServer from "../lib/ui/server.js";
+import * as session from "../lib/session.js";
+import * as updater from "../lib/update.js";
 
 const MODES = [
   "--status",
@@ -35,6 +37,10 @@ const MODES = [
   "--binary-revert",
   "--badge",
   "--ui",
+  "--sessions",
+  "--resume",
+  "--fork",
+  "--update",
   "--drill",
   "--drill-grant",
   "--drill-status",
@@ -83,6 +89,11 @@ function printHelp() {
   codex-purge --binary-patch --force 等长覆写二进制里的内置提示词（需备份+自检）
   codex-purge --binary-revert        从 .bak 还原原生二进制
   codex-purge --badge [--out f.svg]  生成状态卡（贴 README 用）
+  codex-purge --sessions             列出可回退的会话（读 session_index.jsonl）
+  codex-purge --resume --last        继续最近一次会话（透传给 codex resume）
+  codex-purge --fork --session <id>  从指定会话分叉一份
+  codex-purge --update --check       查是否有新版本（只读）
+  codex-purge --update --yes         下载并安装新版本（覆盖前整目录备份）
   codex-purge --ui                   起本地面板（清洗 / 演练台两页，只听 127.0.0.1）
   codex-purge --drill-grant --yes    授权演练台（写 $CODEX_HOME/codex-purge/drill-grant.json）
   codex-purge --drill-status         看授权状态与探针数量
@@ -131,6 +142,9 @@ function printHelp() {
   --report <path>       报告输出（.md 或 .json）
   --port <n>            面板端口（默认 7788，0 = 随机）
   --no-open             不自动开浏览器
+  --session <id>        resume/fork 指定会话（可只写前缀）
+  --last                resume/fork 用最近一次会话
+  --limit <n>           --sessions 列出条数（默认 20）
   --force               装技能时允许覆盖 / 二进制改写
   --keep-instructions   revert 时保留指令层文件
 
@@ -170,6 +184,9 @@ async function main() {
     reportFile: argValue("--report") || undefined,
     port: argValue("--port") !== null ? Number(argValue("--port")) : undefined,
     open: !has("--no-open"),
+    sessionId: argValue("--session") || undefined,
+    last: has("--last"),
+    limit: Number(argValue("--limit") || 20),
   };
 
   switch (mode) {
@@ -511,6 +528,86 @@ async function main() {
         process.on("SIGINT", stop);
         process.on("SIGTERM", stop);
       });
+      return;
+    }
+
+    case "--sessions": {
+      const home_ = home || paths.codexHome();
+      const list = session.listSessions(home_, { limit: opts.limit });
+      if (opts.json) {
+        console.log(JSON.stringify(list, null, 2));
+        return;
+      }
+      console.log(`codex-purge 会话 / sessions — ${list.length} 条（${session.sessionIndexPath(home_)}）`);
+      for (const [i, s] of list.entries()) {
+        const age = s.age_hours == null ? "?" : `${s.age_hours}h`;
+        console.log(`  ${String(i + 1).padStart(2)}. ${s.id.slice(0, 8)}  ${age.padStart(5)} 前  ${s.title.slice(0, 48)}`);
+      }
+      if (!list.length) console.log("  （没有会话记录）");
+      else {
+        console.log("");
+        console.log("继续：codex-purge --resume --last   分叉：codex-purge --fork --session <id>");
+      }
+      return;
+    }
+
+    case "--resume":
+    case "--fork": {
+      const home_ = home || paths.codexHome();
+      let sessionId = opts.sessionId;
+      if (sessionId && sessionId.length < 36) {
+        const found = session.findSession(home_, sessionId);
+        if (!found) {
+          console.error(`找不到会话：${sessionId}`);
+          process.exitCode = 2;
+          return;
+        }
+        sessionId = found.id;
+      }
+      const args = mode === "--resume" ? session.resumeArgs({ last: opts.last, sessionId }) : session.forkArgs({ last: opts.last, sessionId });
+      const bin = paths.findNpmBin();
+      if (!bin || !bin.codexJs) {
+        console.error("需要本机 codex（npm i -g @openai/codex）");
+        process.exitCode = 2;
+        return;
+      }
+      console.log(`→ codex ${args.join(" ")}`);
+      const child = spawn(process.execPath, [bin.codexJs, ...args], { stdio: "inherit", env: { ...process.env, CODEX_HOME: home_ } });
+      child.on("exit", (code) => {
+        process.exitCode = code ?? 0;
+      });
+      await new Promise((resolve) => child.on("close", resolve));
+      return;
+    }
+
+    case "--update": {
+      const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+      const current = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
+      console.log(`当前版本 ${current} · 仓库 ${updater.REPO}`);
+      const latest = await updater.latestRelease();
+      const check = updater.checkUpdate({ current, latest });
+      if (!check.ok) {
+        console.log(`检查失败或不可用：${check.reason}`);
+        console.log("离线时可以直接 git pull / 重新安装。");
+        process.exitCode = has("--check") ? 1 : 0;
+        return;
+      }
+      console.log(`最新版本 ${check.latest}${check.update_available ? "（有更新）" : check.ahead_of_release ? "（本地更新）" : "（已是最新）"}`);
+      if (check.html) console.log(`  ${check.html}`);
+      if (opts.json) {
+        console.log(JSON.stringify(check, null, 2));
+        return;
+      }
+      if (!check.update_available) return;
+      if (!opts.yes) {
+        console.log("确认安装：codex-purge --update --yes（会整目录备份到 <root>.bak-<版本>）");
+        return;
+      }
+      console.log("下载中…");
+      const extracted = await updater.downloadAndExtract(check.tarball);
+      const r = updater.installFromDir(root, extracted.pkgRoot, { expectedVersion: check.latest });
+      console.log(`已更新 ${r.from_version} → ${r.to_version}（${r.files} 个文件）`);
+      console.log(`  备份 ${r.backup}`);
       return;
     }
 
