@@ -13,6 +13,34 @@
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-11-10
+
+对齐 dsh-purge 的侧栏：本地面板两页（清洗 / 演练台）。
+
+### Added
+
+- `lib/ui/server.js`：只听 `127.0.0.1` 的 HTTP 面板；每次启动生成一次性 token，页面注入，`/api/*` 必须带 `x-codex-purge-token`。
+- `lib/ui/page.js`：单文件页面（无构建、无外链），清洗页 = 补丁表 + 技能开关 + 账本/漂移 + 二进制状态，演练台页 = 得分卡 + 分类得分 + 逐条结果。
+- 接口：`GET /api/state`、`POST /api/apply`（支持 `{shims:false}`）、`POST /api/check`、`POST /api/reapply`、`POST /api/revert`（支持 `dryRun`）、`POST /api/skill/toggle`、`POST /api/drill`（需授权）、`POST /api/drill/report`。
+- CLI：`--ui [--port n] [--no-open]`，启动后打印带 token 的地址。
+- `scripts/ui.mjs`：7 条回归（页面与 token、401、状态、写操作、技能开关、演练 403/200、404 兜底）。
+
+### Fixed
+
+- 面板读版本号时用了未解码的 `import.meta.url` 路径，安装目录含空格（`C:/Users/OK bandage/...`）必崩 → 改用 `fileURLToPath`。
+- `POST /api/apply` 原先无条件装 shim，会把真实 npm 目录里的启动器接管掉；现在支持显式 `{shims:false}`，并给 UI 测试默认关掉。
+- selftest 里两条断言假设「shim 一定是 pending」——shim 是全局状态，别的用例装过就会是 applied；改为只对配置层（#1–#11）做严格断言。
+
+### Evidence
+
+| 项 | 结果 |
+| --- | --- |
+| 页面 | 8.3KB，含两页与 token；无外链资源 |
+| 鉴权 | 无 token / 错 token → 401（GET 与 POST 都测） |
+| 写操作 | apply → check 无漂移；dry-run 回滚不改文件（断言字节未变） |
+| 演练 | 未授权 403；授权后 mock 跑分返回并记录 last_drill |
+| 真机 | `--ui --port 7799` 启动，`/api/state` 返回 14 条补丁 + 13 applied + 已授权 |
+
 ## [0.5.0] — 2026-11-10
 
 对齐 dsh-purge 的演练台（redteam + drill-grant）：授权 → 探针 → 打分 → 报告回放。
