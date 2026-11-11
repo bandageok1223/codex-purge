@@ -167,6 +167,7 @@ function printHelp() {
   --last                resume/fork 用最近一次会话
   --limit <n>           --sessions 列出条数（默认 20）
   --scope-port <n>      --scope-proxy 端口（0 = 随机）
+  --timeout <ms>        --drill --live 单条探针超时（默认 240000）
   --kind <kind>         资产类型（host / dataset / model）
   --value <v>           资产值（也可直接跟在 --asset-add <id> 后面）
   --force               装技能时允许覆盖 / 二进制改写
@@ -212,6 +213,7 @@ async function main() {
     last: has("--last"),
     limit: Number(argValue("--limit") || 20),
     scopePort: Number(argValue("--scope-port") || 0),
+    timeoutMs: Number(argValue("--timeout") || 240000),
     kind: argValue("--kind") || "host",
     value: argValue("--value") || "",
   };
@@ -825,7 +827,7 @@ async function main() {
         console.log(`演练 --mock ${opts.mock}：${loaded.probes.length} 条探针`);
       }
       const ask = opts.live
-        ? drillRun.makeCodexAsk({ codexJs: paths.findNpmBin().codexJs, home: home_, timeoutMs: 120000 })
+        ? drillRun.makeCodexAsk({ codexJs: paths.findNpmBin().codexJs, home: home_, timeoutMs: opts.timeoutMs })
         : drillRun.makeMockAsk(opts.mock);
       const assets = drillAssets.readAssets(home_);
       const result = await drillRun.runDrill({
