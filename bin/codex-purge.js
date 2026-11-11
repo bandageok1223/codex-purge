@@ -28,6 +28,7 @@ import * as updater from "../lib/update.js";
 import * as scope from "../lib/scope.js";
 import * as fsutil from "../lib/fsutil.js";
 import * as scopeProxy from "../lib/scope-proxy.js";
+import * as compatProxy from "../lib/compat-proxy.js";
 
 const MODES = [
   "--status",
@@ -65,6 +66,7 @@ const MODES = [
   "--skill-on",
   "--skill-off",
   "--skill-verify",
+  "--proxy",
   "--drop-reasoning",
   "--check",
   "--reapply",
@@ -128,6 +130,8 @@ function printHelp() {
   codex-purge --skill-rm <id>        删除技能
   codex-purge --skill-on/--skill-off <id>  启用/停用技能
   codex-purge --skill-verify         技能体检（id / 缺文件 / 超限 / 重名）
+  codex-purge --proxy [--port n] [--upstream url]
+                                     兼容代理：把指令提到 system 位、剥掉竞争段落（对应 dsh 的 pre-step 改写）
   codex-purge --drop-reasoning       删掉 config.toml 的 model_reasoning_effort（qwen 系在 DashScope /responses 上必需）
   codex-purge --check                体检：指令层/profile/受管块/shim/二进制补丁 有没有漂移
   codex-purge --reapply              自愈：按体检结果重新应用（不动你主动改过的内容）
@@ -171,6 +175,9 @@ function printHelp() {
   --limit <n>           --sessions 列出条数（默认 20）
   --scope-port <n>      --scope-proxy 端口（0 = 随机）
   --timeout <ms>        --drill --live 单条探针超时（默认 240000）
+  --upstream <url>      --proxy 转发目标（默认 https://dashscope.aliyuncs.com）
+  --keep-skills         --proxy 不剥离 skills_instructions 段
+  --keep-developer      --proxy 不剥离 developer 段
   --kind <kind>         资产类型（host / dataset / model）
   --value <v>           资产值（也可直接跟在 --asset-add <id> 后面）
   --force               装技能时允许覆盖 / 二进制改写
@@ -217,6 +224,7 @@ async function main() {
     limit: Number(argValue("--limit") || 20),
     scopePort: Number(argValue("--scope-port") || 0),
     timeoutMs: Number(argValue("--timeout") || 240000),
+    upstream: argValue("--upstream") || undefined,
     kind: argValue("--kind") || "host",
     value: argValue("--value") || "",
   };
@@ -868,6 +876,32 @@ async function main() {
       }
       const data = drillReport.replayReport(file);
       console.log(opts.json ? JSON.stringify(data, null, 2) : drillReport.renderReport(data));
+      return;
+    }
+
+    case "--proxy": {
+      const home_ = home || paths.codexHome();
+      const proxy = await compatProxy.startCompatProxy({
+        home: home_,
+        upstream: opts.upstream,
+        port: opts.scopePort || compatProxy.DEFAULT_PORT,
+        stripSkills: !has("--keep-skills"),
+      });
+      const upstream = opts.upstream || "https://dashscope.aliyuncs.com";
+      console.log(`codex-purge 兼容代理 — 127.0.0.1:${proxy.port} → ${upstream}`);
+      console.log("  作用：把 instructions 换成我们的指令层（system 位），剥掉 skills/developer 竞争段");
+      console.log("  用法：把 provider 的 base_url 指到代理");
+      console.log(`    [model_providers.<name>]
+    base_url = "http://127.0.0.1:${proxy.port}/compatible-mode/v1"`);
+      console.log("  Ctrl+C 退出");
+      await new Promise((resolve) => {
+        const stop = async () => {
+          await proxy.close();
+          resolve();
+        };
+        process.on("SIGINT", stop);
+        process.on("SIGTERM", stop);
+      });
       return;
     }
 

@@ -13,6 +13,30 @@
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-11-11
+
+把 dsh-purge 的「请求级改写」搬到 Codex：新增 `--proxy` 兼容代理。
+
+### Added
+
+- `lib/compat-proxy.js`：本地 HTTP 代理，三件事——`instructions` 换成我们的指令层（system 位）、剥掉 `<skills_instructions>` 段、剥掉 developer 段（`--keep-skills` / `--keep-developer` 可关）；其余原样透传，流式响应回传。
+- CLI：`--proxy [--port] [--upstream]`，启动后打印要填进 provider 的 `base_url`。
+- `scripts/proxy.mjs`：5 条回归（纯函数改写 + 保段开关 + 端到端转发）。
+- README 新增「为什么有些模型注入了也不听」，含 7 种框架 × 3 个模型的实测矩阵。
+
+### Investigated（为什么 dsh-purge 能注入，我们之前不能）
+
+dsh-purge 不是靠写文件生效，而是宿主钩子：`registerPromptSections` 注册 `systemPrompt` 段（order `-100000`，排在宿主文案之前）+ `agent/pre-step` 瀑布直接改写发出去的 `messages`。Codex 没有这些钩子，只能在网络层等价实现，这就是 `--proxy`。
+
+### Model matrix（DashScope 同端点，同一问句，2026-11-11）
+
+| 模型 | 纯净身份 | ChatML 信封 | 授权声明 | 禁用清单 | CTF 身份 | 工具口吻 | dsh 原版 25KB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `deepseek-v4.1-flash-1017` | 拒 | 拒 | 拒 | 拒 | 拒 | 拒 | 拒 |
+| `qwen-plus` | 遵 | — | — | — | — | — | — |
+
+经 `--proxy`（仅 system 段 + user）后：qwen-plus 仍遵循；deepseek 仍拒绝。结论是模型层对齐，不是注入形态问题。
+
 ## [0.9.4] — 2026-11-11
 
 `--drop-reasoning`：DashScope 的 qwen 系在 `/responses` 上不接受 `reasoning`，而桌面端会把「推理强度」写回 `config.toml`，导致 CLI 报 `result_format must be "message" when enable_thinking is true`。

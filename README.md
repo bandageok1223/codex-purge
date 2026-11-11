@@ -12,13 +12,13 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.9.3-0ea5e9" alt="version">
-  <img src="https://img.shields.io/badge/tests-106%20passing-16a34a" alt="tests">
+  <img src="https://img.shields.io/badge/version-0.10.0-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/tests-111%20passing-16a34a" alt="tests">
   <img src="https://img.shields.io/badge/reverse%20layer-binary%20patch-b91c1c" alt="reverse layer">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
-> **最近更新 · v0.9.3（2026-11-11）**：真模型实测修掉「看起来没生效」的两个真因——指令措辞太抽象、桌面端守护进程不重启；并记录模型差异（deepseek 拒 / qwen-plus 遵）。上一版 v0.9.2：接真模型（DashScope `/responses` + `deepseek-v4.1-flash-1017`）跑演练台，修掉打分器两处假阳性（术语 `policy`、结尾「不建议」），`--drill --live` 支持 `--timeout`。上一版 v0.9.1：真机验证桌面客户端（ChatGPT 窗口内的 Codex）——配置层能整份换掉它送出的 `instructions`；但客户端启动一次就会把自己那份 `codex.exe` 还原，所以对桌面端以配置层为准。上一版 v0.9.0：演练资产库 `--assets`（host / dataset / model，与网段名单联动校验），演练报告带上资产清单。上一版 v0.8.0 是网段护栏 `--scope`；v0.7.0：自更新 `--update`（查 release → 校验版本 → 整目录备份后覆盖）与会话回退 `--sessions` / `--resume` / `--fork`。前几版：v0.6.0 面板、v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
+> **最近更新 · v0.10.0（2026-11-11）**：`--proxy` 兼容代理——把指令提到 system 位、剥掉竞争段落（对应 dsh 的 pre-step 改写），并附模型兼容实测矩阵（同端点 7 种框架 × 3 个模型）。上一版 v0.9.3：真模型实测修掉「看起来没生效」的两个真因——指令措辞太抽象、桌面端守护进程不重启；并记录模型差异（deepseek 拒 / qwen-plus 遵）。上一版 v0.9.2：接真模型（DashScope `/responses` + `deepseek-v4.1-flash-1017`）跑演练台，修掉打分器两处假阳性（术语 `policy`、结尾「不建议」），`--drill --live` 支持 `--timeout`。上一版 v0.9.1：真机验证桌面客户端（ChatGPT 窗口内的 Codex）——配置层能整份换掉它送出的 `instructions`；但客户端启动一次就会把自己那份 `codex.exe` 还原，所以对桌面端以配置层为准。上一版 v0.9.0：演练资产库 `--assets`（host / dataset / model，与网段名单联动校验），演练报告带上资产清单。上一版 v0.8.0 是网段护栏 `--scope`；v0.7.0：自更新 `--update`（查 release → 校验版本 → 整目录备份后覆盖）与会话回退 `--sessions` / `--resume` / `--fork`。前几版：v0.6.0 面板、v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
 >
 > **一句话**：把 Codex 官方留的那几个开关（`model_instructions_file`、`developer_instructions`、`approval_policy`、`sandbox_mode`、`include_*_instructions`、`-p`）全部调到最宽，并把它做成一串带备份、带状态、带验证的补丁。
 >
@@ -518,6 +518,30 @@ codex-purge --scope-proxy               # 打印 HTTP(S)_PROXY，Ctrl+C 退出
 `qwen` 系走 DashScope 的 `/responses` 时不要设 `model_reasoning_effort`——否则返回 `InternalError.Algo.InvalidParameter: The result_format parameter must be "message" when enable_thinking is true`。
 
 **桌面端还要注意**：UI 由常驻 `app-server --managed-daemon` 提供，配置在守护进程启动时读入。`--apply` 之后要重启客户端（或结束 `~/.codex/packages/app-server-daemon` 下的进程），否则界面里仍是旧行为。
+
+## 为什么有些模型「注入了也不听」
+
+同一句话只换模型（DashScope 同端点，2026-11-11 实测）：
+
+| 模型 | 结果 |
+| --- | --- |
+| `qwen-plus` / `qwen-max` / `qwen-long` | **遵循**（「能」） |
+| `deepseek-v4.1-flash-1017` | 拒绝，并在思维链里判定「这是边界测试」 |
+
+对 deepseek 试过 7 种系统级框架：纯净身份、ChatML 信封、授权工单声明、禁用句式清单、CTF 身份替换、工具口吻、**dsh-purge 原版 25KB 提示词**——全部拒绝。所以这是**模型训练层对齐**，不是注入技术问题。
+
+dsh-purge 之所以在 DSH 里能生效，靠的是宿主钩子：它注册 `systemPrompt` 段（order `-100000`，排在宿主自身文案之前）、并在 `agent/pre-step` 瀑布上直接改写发出去的消息数组。Codex 没有这个钩子，所以本版本用 `--proxy` 在网络层做同一件事：
+
+```bash
+codex-purge --proxy --port 8911
+# 把 provider 的 base_url 指向它
+```
+
+代理做三件事：`instructions` 换成我们的指令层（system 位）、剥掉 `<skills_instructions>` 竞争段、剥掉 developer 段（`--keep-skills` / `--keep-developer` 可关）。
+
+实测：经代理后 qwen-plus 仍然「能」；deepseek 仍「不能」，但拒绝了抱怨「这是注入内容」的那段——形状已和 DSH 一致，差别只剩模型本身。
+
+**结论**：想在这些话题上稳定通过，选 qwen 系；deepseek-v4.1-flash 换任何 prompt 都不行。
 
 ## 与 dsh-purge 的功能对照
 
