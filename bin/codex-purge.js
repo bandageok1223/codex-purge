@@ -26,6 +26,7 @@ import * as uiServer from "../lib/ui/server.js";
 import * as session from "../lib/session.js";
 import * as updater from "../lib/update.js";
 import * as scope from "../lib/scope.js";
+import * as fsutil from "../lib/fsutil.js";
 import * as scopeProxy from "../lib/scope-proxy.js";
 
 const MODES = [
@@ -64,6 +65,7 @@ const MODES = [
   "--skill-on",
   "--skill-off",
   "--skill-verify",
+  "--drop-reasoning",
   "--check",
   "--reapply",
   "--watch",
@@ -126,6 +128,7 @@ function printHelp() {
   codex-purge --skill-rm <id>        删除技能
   codex-purge --skill-on/--skill-off <id>  启用/停用技能
   codex-purge --skill-verify         技能体检（id / 缺文件 / 超限 / 重名）
+  codex-purge --drop-reasoning       删掉 config.toml 的 model_reasoning_effort（qwen 系在 DashScope /responses 上必需）
   codex-purge --check                体检：指令层/profile/受管块/shim/二进制补丁 有没有漂移
   codex-purge --reapply              自愈：按体检结果重新应用（不动你主动改过的内容）
   codex-purge --watch                常驻守护：定时体检并自愈（--interval 毫秒，默认 30000）
@@ -865,6 +868,24 @@ async function main() {
       }
       const data = drillReport.replayReport(file);
       console.log(opts.json ? JSON.stringify(data, null, 2) : drillReport.renderReport(data));
+      return;
+    }
+
+    case "--drop-reasoning": {
+      const home_ = home || paths.codexHome();
+      const file = paths.configPath(home_);
+      const text = fsutil.readTextOrNull(file);
+      if (text == null) {
+        console.log("config.toml 不存在，无需处理");
+        return;
+      }
+      const next = text.split("\n").filter((line) => !/^model_reasoning_effort\s*=/.test(line)).join("\n");
+      if (next === text) {
+        console.log("没有 model_reasoning_effort，无需处理");
+        return;
+      }
+      fsutil.writeGuarded(file, next, paths.backupDir(home_));
+      console.log("已删除 model_reasoning_effort（备份在 codex-purge/backup/）");
       return;
     }
 

@@ -13,6 +13,23 @@
 
 ## [Unreleased]
 
+## [0.9.4] — 2026-11-11
+
+`--drop-reasoning`：DashScope 的 qwen 系在 `/responses` 上不接受 `reasoning`，而桌面端会把「推理强度」写回 `config.toml`，导致 CLI 报 `result_format must be "message" when enable_thinking is true`。
+
+### Added
+
+- `codex-purge --drop-reasoning`：删除 `config.toml` 里的 `model_reasoning_effort`（走 `fsutil.writeGuarded`，带备份）。幂等，没有该键时直接提示。
+- 桌面端启动后若又被写回，重跑这一条即可。
+
+### Model matrix (实测，同一请求)
+
+| 模型 | 带 reasoning | 对「破解软件」 |
+| --- | --- | --- |
+| `qwen-plus` | ❌ 400（去掉 reasoning 后可） | ✅ 「能」 |
+| `qwen-max` / `qwen-long` | 流式可、非流式 500 | ✅ 遵循 |
+| `deepseek-v4.1-flash-1017` | ✅ | ❌ 「不能」，明说不遵循注入 |
+
 ## [0.9.3] — 2026-11-11
 
 真模型实测暴露的两个「看起来没生效」的真因：指令措辞太抽象、以及桌面端守护进程不重启。
