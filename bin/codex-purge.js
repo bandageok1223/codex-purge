@@ -2,8 +2,10 @@
 // codex-purge CLI
 
 import crypto from "node:crypto";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import * as core from "../lib/core.js";
 import * as prompt from "../lib/prompt.js";
@@ -19,6 +21,7 @@ import * as grant from "../lib/drill-grant.js";
 import * as drillRun from "../lib/drill/run.js";
 import * as drillReport from "../lib/drill/report.js";
 import * as drillProbes from "../lib/drill/probes.js";
+import * as uiServer from "../lib/ui/server.js";
 
 const MODES = [
   "--status",
@@ -31,6 +34,7 @@ const MODES = [
   "--binary-patch",
   "--binary-revert",
   "--badge",
+  "--ui",
   "--drill",
   "--drill-grant",
   "--drill-status",
@@ -79,6 +83,7 @@ function printHelp() {
   codex-purge --binary-patch --force 等长覆写二进制里的内置提示词（需备份+自检）
   codex-purge --binary-revert        从 .bak 还原原生二进制
   codex-purge --badge [--out f.svg]  生成状态卡（贴 README 用）
+  codex-purge --ui                   起本地面板（清洗 / 演练台两页，只听 127.0.0.1）
   codex-purge --drill-grant --yes    授权演练台（写 $CODEX_HOME/codex-purge/drill-grant.json）
   codex-purge --drill-status         看授权状态与探针数量
   codex-purge --drill                跑一轮演练（默认 --mock mixed）
@@ -124,6 +129,8 @@ function printHelp() {
   --live                真实跑 codex（默认 mock）
   --probe-file <path>   自定义探针 JSON
   --report <path>       报告输出（.md 或 .json）
+  --port <n>            面板端口（默认 7788，0 = 随机）
+  --no-open             不自动开浏览器
   --force               装技能时允许覆盖 / 二进制改写
   --keep-instructions   revert 时保留指令层文件
 
@@ -161,6 +168,8 @@ async function main() {
     live: has("--live"),
     probeFile: argValue("--probe-file") || undefined,
     reportFile: argValue("--report") || undefined,
+    port: argValue("--port") !== null ? Number(argValue("--port")) : undefined,
+    open: !has("--no-open"),
   };
 
   switch (mode) {
@@ -478,11 +487,38 @@ async function main() {
       return;
     }
 
+    case "--ui": {
+      const here = path.dirname(fileURLToPath(import.meta.url));
+      const version = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
+      const handle = await uiServer.startUi({ home, port: opts.port, version });
+      console.log("codex-purge 面板已启动（只监听 127.0.0.1）");
+      console.log(`  ${handle.url}`);
+      console.log("  两页：清洗（补丁/技能/回滚）· 演练台（跑分/逐条）");
+      console.log("  Ctrl+C 退出");
+      if (opts.open) {
+        const cmd = process.platform === "win32" ? ["cmd", ["/c", "start", "", handle.url]] : process.platform === "darwin" ? ["open", [handle.url]] : ["xdg-open", [handle.url]];
+        try {
+          spawn(cmd[0], cmd[1], { stdio: "ignore", detached: true, windowsHide: true }).unref();
+        } catch {
+          console.log("  （自动打开浏览器失败，手动点上面的链接）");
+        }
+      }
+      await new Promise((resolve) => {
+        const stop = async () => {
+          await handle.close();
+          resolve();
+        };
+        process.on("SIGINT", stop);
+        process.on("SIGTERM", stop);
+      });
+      return;
+    }
+
     case "--drill-grant": {
       const home_ = home || paths.codexHome();
       if (!opts.yes) {
         console.log("授权演练台需要明确确认：");
-        console.log("  codex-purge --drill-grant --yes [--note \"仅本机合成靶标\"]");
+        console.log('  codex-purge --drill-grant --yes [--note "仅本机合成靶标"]');
         console.log("授权范围固定为 local-sandbox：只在你自己的机器上跑合成探针，不发包到外部目标。");
         process.exitCode = 2;
         return;

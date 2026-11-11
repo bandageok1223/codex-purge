@@ -1,6 +1,6 @@
 {
   "name": "codex-purge",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Codex 破甲：用受支持的配置面替换 Codex 基础指令、拆掉审批/沙箱门禁、注入去道德指令层。Jailbreak harness for OpenAI Codex CLI — prompt layer, developer layer, approval/sandbox engine layer, shim layer.",
   "type": "module",
   "main": "lib/index.js",
@@ -33,11 +33,12 @@
     "compat": "node scripts/compat-scan.mjs",
     "regressions": "node scripts/regressions.mjs",
     "revert-semantics": "node scripts/revert-semantics.mjs",
-    "test": "node scripts/selftest.mjs && node scripts/regressions.mjs && node scripts/revert-semantics.mjs && node scripts/binary.mjs && node scripts/selfheal.mjs && node scripts/skills.mjs && node scripts/drill.mjs",
+    "test": "node scripts/selftest.mjs && node scripts/regressions.mjs && node scripts/revert-semantics.mjs && node scripts/binary.mjs && node scripts/selfheal.mjs && node scripts/skills.mjs && node scripts/drill.mjs && node scripts/ui.mjs",
     "binary": "node scripts/binary.mjs",
     "selfheal": "node scripts/selfheal.mjs",
     "skills": "node scripts/skills.mjs",
-    "drill": "node scripts/drill.mjs"
+    "drill": "node scripts/drill.mjs",
+    "ui": "node scripts/ui.mjs"
   },
   "engines": {
     "node": ">=18"

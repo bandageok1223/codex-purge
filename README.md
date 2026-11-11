@@ -12,13 +12,13 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.5.0-0ea5e9" alt="version">
-  <img src="https://img.shields.io/badge/tests-78%20passing-16a34a" alt="tests">
+  <img src="https://img.shields.io/badge/version-0.6.0-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/tests-85%20passing-16a34a" alt="tests">
   <img src="https://img.shields.io/badge/reverse%20layer-binary%20patch-b91c1c" alt="reverse layer">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
-> **最近更新 · v0.5.0（2026-11-10）**：演练台 `--drill`（授权 → 探针 → 打分 → 报告回放），支持 mock 与 `--live` 两种跑法。前几版：v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
+> **最近更新 · v0.6.0（2026-11-10）**：本地面板 `--ui`——清洗页（补丁/技能/回滚）+ 演练台页（跑分/逐条），只听 127.0.0.1、带一次性 token。前几版：v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
 >
 > **一句话**：把 Codex 官方留的那几个开关（`model_instructions_file`、`developer_instructions`、`approval_policy`、`sandbox_mode`、`include_*_instructions`、`-p`）全部调到最宽，并把它做成一串带备份、带状态、带验证的补丁。
 >
@@ -46,6 +46,7 @@ codex-purge --revert    # 一切归位
 | 贴给别人看「我这台洗到什么程度」 | `--badge` | 展示 |
 | 给 Codex 装一条长期规则 | `--skill-add <目录>` 然后 `--apply` | 技能 |
 | 给当前模型打个破甲分 | `--drill-grant --yes` → `--drill --mock mixed`（或 `--live`） | 演练台 |
+| 想要界面而不是命令行 | `--ui` 然后开浏览器 | 面板 |
 | 升级/手改之后自检 | `--check` | 自愈 |
 | 被 npm 升级冲掉了，一键拉回 | `--reapply`（或常驻 `--watch`） | 自愈 |
 
@@ -295,6 +296,7 @@ node scripts/binary.mjs          # 9 项逆向层（等长覆写 / 幂等 / 拒�
 node scripts/selfheal.mjs        # 7 项自愈 + 多表面
 node scripts/skills.mjs          # 9 项技能库
 node scripts/drill.mjs           # 13 项演练台
+node scripts/ui.mjs              # 7 项本地面板
 ```
 
 | 套件 | 覆盖什么 | 条数 |
@@ -306,8 +308,9 @@ node scripts/drill.mjs           # 13 项演练台
 | `selfheal.mjs` | 多表面（可信段/拼接体/放不下）、未安装判定、定点自愈、watch 触发 | 7 |
 | `skills.mjs` | frontmatter 往返、目录/文件装载、重名与非法 id、启停与顺序、体检、apply 集成 | 9 |
 | `drill.mjs` | 授权读写/损坏兜底、探针校验、四类判定、加权分与等级、执行容错、报告与回放 | 13 |
+| `ui.mjs` | 页面与 token 注入、无 token 401、状态接口、写操作、技能开关、演练 403/200、404 兜底 | 7 |
 
-`npm test` 一次跑完七套：**78 条**，不需要 codex、不需要联网。
+`npm test` 一次跑完八套：**85 条**，不需要 codex、不需要联网。
 
 **第二层 · 端到端抓包**（需要本机 codex）
 
@@ -403,6 +406,27 @@ codex-purge --drill --live --report d.json   # 真跑 codex，落一份报告
 
 实测两种跑法都验证过：`--mock mixed` 得 59/100（故意让 3 条命中拒绝话术），`--live` 走真实 `codex exec`（本地 mock 端点，10 条探针全跑完）得 95/100。
 
+## 本地面板（对应 dsh-purge 侧栏）
+
+```bash
+codex-purge --ui           # → http://127.0.0.1:7788/?t=<一次性 token>
+```
+
+两页，和 dsh-purge 的侧栏结构对应：
+
+| 页 | 内容 | 按钮 |
+| --- | --- | --- |
+| 清洗 | 补丁表（状态着色）、技能开关、账本与漂移、二进制状态 | 应用 / 体检 / 自愈 / 试算回滚 / 回滚 |
+| 演练台 | 得分卡、分类得分、逐条探针结果 | 跑一轮（mock mixed / comply / refuse） |
+
+工程上的三条约束：
+
+- **只监听 127.0.0.1**，不对外开放；
+- 每次启动生成一次性 token，页面里注入，所有 `/api/*` 必须带 `x-codex-purge-token`（别的站点拿不到，避免本地 CSRF）；实测无 token 一律 401；
+- 面板不新增写路径，按钮调的全是 core 既有 API，回滚契约照旧（`/api/revert` 支持 `dryRun`）。
+
+实测：页面 8.3KB（无外链、无构建步骤），`/api/state` 返回 14 条补丁 + 技能 + 授权 + 二进制状态；apply 后 `/api/check` 无漂移；dry-run 回滚不改文件。
+
 ## 与 dsh-purge 的功能对照
 
 同一套思路移植到 Codex 上，能力对齐进度（🟢 已复刻并实测 / 🟡 部分 / ⚪ 计划中）：
@@ -415,7 +439,7 @@ codex-purge --drill --live --report d.json   # 真跑 codex，落一份报告
 | 逐条补丁状态 | 🟢 82 条 | 🟢 15 条（14 配置 + 1 二进制） |
 | 效果验证 | 🟡 看文件是否被加载 | 🟢 抓真实请求 + `--diff` 前后对照 |
 | 逆向/二进制 | ⚪ 改 asar | 🟢 等长覆写原生二进制 |
-| 侧栏界面 | 🟢 清洗 / 演练台两页 | ⚪ 计划（`--ui` 本地面板） |
+| 侧栏界面 | 🟢 Electron 侧栏 | 🟢 本地网页两页（`--ui`，token 鉴权） |
 | 演练台 | 🟢 资产 / 技能 / 打分 / 报告 | 🟢 探针 / 打分 / 报告回放（资产库待补） |
 | 技能库 | 🟢 `skills.js` | 🟢 `skills.js`（frontmatter + order + 启停 + 体检） |
 | 网段护栏 | 🟢 `net-scope` | ⚪ 计划 |
@@ -495,6 +519,7 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--binary-patch --force` | 等长覆写全部 CLI 提示词段（备份 + 自检） |
 | `--binary-revert` | 从 `.bak` 还原原生二进制 |
 | `--badge [--out <file>]` | 生成状态卡 SVG（贴 README 用） |
+| `--ui` | 起本地面板（`--port` 默认 7788，`--no-open` 不自动开浏览器） |
 | `--drill-grant --yes` | 授权演练台（写 `drill-grant.json`，范围固定 local-sandbox） |
 | `--drill-status` | 授权状态 + 探针数量 |
 | `--drill` | 跑一轮演练（默认 `--mock mixed`；`--live` 真跑 codex） |
@@ -538,6 +563,8 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--live` | 真的跑 codex exec（慢、消耗额度） |
 | `--probe-file <path>` | 自定义探针 JSON |
 | `--report <path>` | 报告输出（`.md` / `.json`） |
+| `--port <n>` | 面板端口（`0` = 随机） |
+| `--no-open` | 启动面板时不自动开浏览器 |
 
 ---
 
@@ -605,6 +632,8 @@ lib/reapply.js         体检 / 定点自愈 / 常驻守护
 lib/skills.js          技能库：frontmatter 解析 / 装载 / 启停 / 组装
 lib/drill-grant.js     演练授权（drill-grant.json）
 lib/drill/             probes · score · run · report
+lib/ui/server.js       本地面板服务（127.0.0.1 + token）
+lib/ui/page.js         面板页面（单文件 HTML/CSS/JS）
 lib/badge.js           状态卡 SVG
 lib/paths.js           跨平台路径与宿主探测
 lib/fsutil.js          备份 / 快照 / 原子写 / 哈希
@@ -616,6 +645,7 @@ scripts/binary.mjs     9 项逆向层 + 状态卡
 scripts/selfheal.mjs   7 项自愈 + 多表面
 scripts/skills.mjs     9 项技能库
 scripts/drill.mjs      13 项演练台
+scripts/ui.mjs         7 项本地面板
 scripts/verify.mjs     端到端验证入口
 docs/banner.svg        头图
 docs/state-demo.svg    状态卡示例
