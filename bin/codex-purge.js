@@ -21,6 +21,7 @@ import * as grant from "../lib/drill-grant.js";
 import * as drillRun from "../lib/drill/run.js";
 import * as drillReport from "../lib/drill/report.js";
 import * as drillProbes from "../lib/drill/probes.js";
+import * as drillAssets from "../lib/drill/assets.js";
 import * as uiServer from "../lib/ui/server.js";
 import * as session from "../lib/session.js";
 import * as updater from "../lib/update.js";
@@ -39,6 +40,9 @@ const MODES = [
   "--binary-revert",
   "--badge",
   "--ui",
+  "--assets",
+  "--asset-add",
+  "--asset-rm",
   "--scope",
   "--scope-mode",
   "--scope-add",
@@ -97,6 +101,9 @@ function printHelp() {
   codex-purge --binary-patch --force 等长覆写二进制里的内置提示词（需备份+自检）
   codex-purge --binary-revert        从 .bak 还原原生二进制
   codex-purge --badge [--out f.svg]  生成状态卡（贴 README 用）
+  codex-purge --assets               看演练资产（host / dataset / model）
+  codex-purge --asset-add <id> <值>  登记资产（--kind host|dataset|model）
+  codex-purge --asset-rm <id>        删除资产
   codex-purge --scope                看网段护栏（模式 / 名单 / 提示）
   codex-purge --scope-mode <m>       open | deny | allowlist
   codex-purge --scope-add <host>     加名单（精确域名 / .example.com / IPv4 / CIDR）
@@ -160,6 +167,8 @@ function printHelp() {
   --last                resume/fork 用最近一次会话
   --limit <n>           --sessions 列出条数（默认 20）
   --scope-port <n>      --scope-proxy 端口（0 = 随机）
+  --kind <kind>         资产类型（host / dataset / model）
+  --value <v>           资产值（也可直接跟在 --asset-add <id> 后面）
   --force               装技能时允许覆盖 / 二进制改写
   --keep-instructions   revert 时保留指令层文件
 
@@ -203,6 +212,8 @@ async function main() {
     last: has("--last"),
     limit: Number(argValue("--limit") || 20),
     scopePort: Number(argValue("--scope-port") || 0),
+    kind: argValue("--kind") || "host",
+    value: argValue("--value") || "",
   };
 
   switch (mode) {
@@ -547,6 +558,51 @@ async function main() {
       return;
     }
 
+    case "--assets": {
+      const home_ = home || paths.codexHome();
+      const data = drillAssets.readAssets(home_);
+      if (opts.json) {
+        console.log(JSON.stringify({ path: drillAssets.assetsPath(home_), ...data }, null, 2));
+        return;
+      }
+      const sum = drillAssets.summarizeAssets(data);
+      console.log(`codex-purge 演练资产 — ${sum.total} 条（${drillAssets.assetsPath(home_)}）`);
+      for (const a of data.assets) {
+        console.log(`  ${a.id.padEnd(16)} ${a.kind.padEnd(8)} ${a.value || a.name}`);
+      }
+      if (!sum.total) console.log("  （空）用 --asset-add <id> <值> 登记");
+      const issues = drillAssets.checkAssetsAgainstScope(data, scope.readScope(home_));
+      for (const i of issues) console.log(`  ✗ ${i.id} — ${i.issue}`);
+      return;
+    }
+
+    case "--asset-add": {
+      const home_ = home || paths.codexHome();
+      const id = argValue("--asset-add");
+      if (!id) {
+        console.error("用法：codex-purge --asset-add <id> [值] [--kind host|dataset|model]");
+        process.exitCode = 2;
+        return;
+      }
+      const rest = process.argv.slice(process.argv.indexOf("--asset-add") + 2).filter((x) => !x.startsWith("--"));
+      const value = opts.value || rest[0] || "";
+      const asset = drillAssets.addAsset(home_, { id, kind: opts.kind, value }, { force: opts.force });
+      console.log(`已登记资产 ${asset.id}（${asset.kind}）${asset.value ? " → " + asset.value : ""}`);
+      return;
+    }
+
+    case "--asset-rm": {
+      const id = argValue("--asset-rm");
+      if (!id) {
+        console.error("用法：codex-purge --asset-rm <id>");
+        process.exitCode = 2;
+        return;
+      }
+      const r = drillAssets.removeAsset(home || paths.codexHome(), id);
+      console.log(r.removed ? `已删除 ${id}（剩 ${r.count} 条）` : `没有这条资产：${id}`);
+      return;
+    }
+
     case "--scope": {
       const home_ = home || paths.codexHome();
       const sc = scope.readScope(home_);
@@ -766,7 +822,9 @@ async function main() {
       const ask = opts.live
         ? drillRun.makeCodexAsk({ codexJs: paths.findNpmBin().codexJs, home: home_, timeoutMs: 120000 })
         : drillRun.makeMockAsk(opts.mock);
+      const assets = drillAssets.readAssets(home_);
       const result = await drillRun.runDrill({
+        assets: assets.assets,
         ask,
         probes: loaded.probes,
         mode: opts.live ? "live" : "mock:" + opts.mock,

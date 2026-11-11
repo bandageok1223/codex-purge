@@ -13,6 +13,31 @@
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-11-10
+
+补齐演练台的最后一块：资产库（对应 dsh-purge redteam 的资产表）。
+
+### Added
+
+- `lib/drill/assets.js`：三类资产 `host` / `dataset` / `model`，只登记不探测；增删查、id 与类型校验、重复保护（`--force` 覆盖）。
+- `checkAssetsAgainstScope()`：`allowlist` 模式下把不在网段名单内的 host 资产标出来——否则演练时根本连不上，分数会失真。
+- CLI：`--assets`、`--asset-add <id> [值] [--kind]`、`--asset-rm <id>`。
+- 演练结果与报告带上资产清单（`- 资产：ds-01(dataset) · web-01(host)`）。
+- `scripts/drill.mjs` 增 2 条用例（资产增删查与联动、报告资产行），套件 13 → 15。
+
+### Fixed
+
+- `--asset-add` 取值时把 id 当成了值（`web-01` 覆盖了 `10.0.0.5`）→ 偏移改成跳过 id 再看下一个参数。
+
+### Evidence
+
+| 项 | 结果 |
+| --- | --- |
+| 登记 | `web-01 → 10.0.0.5`、`ds-01 → ./data.jsonl` 正确落盘 |
+| 联动 | allowlist 名单只有 `.example.com` 时，`web-01(127.0.0.1)` 被标为「不在网段名单内」 |
+| 报告 | mock 跑分 95/100，报告头部出现 `资产：ds-01(dataset) · web-01(host)` |
+| 测试 | 十套 104 条全绿 |
+
 ## [0.8.0] — 2026-11-10
 
 对齐 dsh-purge 的 `net-scope.js`：三档网段护栏 + 本地过滤代理。

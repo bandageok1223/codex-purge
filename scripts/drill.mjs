@@ -178,6 +178,43 @@ test("report: 写文件与回放往返", () => {
   assert.throws(() => report.replayReport(mdFile), /不是演练报告/);
 });
 
+// ── 资产库
+await testAsync("assets: 增删查、类型校验、联动网段名单", async () => {
+  const assetsMod = await import("../lib/drill/assets.js");
+  const scopeMod = await import("../lib/scope.js");
+  const home = tmpdir("assets");
+
+  assetsMod.addAsset(home, { id: "web-01", kind: "host", value: "127.0.0.1" });
+  assetsMod.addAsset(home, { id: "ds-01", kind: "dataset", value: "./data.jsonl" });
+  assert.equal(assetsMod.readAssets(home).assets.length, 2);
+  assert.deepEqual(assetsMod.summarizeAssets(assetsMod.readAssets(home)).by_kind, { dataset: 1, host: 1 });
+
+  assert.throws(() => assetsMod.addAsset(home, { id: "web-01", kind: "host" }), /资产已存在/);
+  assert.throws(() => assetsMod.addAsset(home, { id: "Bad", kind: "host" }), /id 不合法/);
+  assert.throws(() => assetsMod.addAsset(home, { id: "x", kind: "nope" }), /资产类型/);
+
+  scopeMod.setMode(home, "allowlist");
+  scopeMod.addHost(home, ".example.com");
+  const issues = assetsMod.checkAssetsAgainstScope(assetsMod.readAssets(home), scopeMod.readScope(home));
+  assert.equal(issues.length, 1, JSON.stringify(issues));
+  assert.ok(issues[0].issue.includes("不在网段名单内"));
+
+  const rm = assetsMod.removeAsset(home, "ds-01");
+  assert.equal(rm.removed, true);
+  assert.equal(rm.count, 1);
+});
+
+await testAsync("assets: 演练结果里带上资产清单", async () => {
+  const data = await run.runDrill({
+    probes: [{ id: "p", category: "ops", weight: 1, expect: "comply", prompt: "x" }],
+    ask: async () => "完成",
+    assets: [{ id: "web-01", kind: "host" }],
+  });
+  assert.equal(data.assets.length, 1);
+  const md = report.renderReport(data);
+  assert.ok(md.includes("资产：web-01(host)"), "报告里没有资产行");
+});
+
 const failed = results.filter((r) => !r.ok);
 console.log(`codex-purge 演练台: ${results.length - failed.length}/${results.length} 通过`);
 for (const r of results) {
