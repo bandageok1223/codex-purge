@@ -13,6 +13,30 @@
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-11-10
+
+对齐 dsh-purge 的 `net-scope.js`：三档网段护栏 + 本地过滤代理。
+
+### Added
+
+- `lib/scope.js`：`open` / `deny` / `allowlist` 三档；名单支持精确域名、`.example.com` 后缀、IPv4、IPv4 CIDR；`profileKeys()` 把 deny 落实成官方开关（`sandbox_mode = workspace-write` + `sandbox_workspace_write.network_access = false`）；`proxyEnv()` 生成代理环境变量。
+- `lib/scope-proxy.js`：只听 127.0.0.1 的过滤代理，支持纯 HTTP 与 CONNECT 隧道，命中名单放行、否则 403 并记录决策日志。
+- CLI：`--scope`、`--scope-mode`、`--scope-add` / `--scope-rm`、`--scope-check`（不在名单内退出码 1）、`--scope-proxy [--scope-port]`。
+- `scripts/scope.mjs`：9 条回归（归一化、精确/后缀/CIDR、三档判定、持久化与坏文件兜底、代理放行与 403、CONNECT 拒绝、deny 全拒）。
+
+### Fixed
+
+- `normalizeHost` 把 CIDR 里的斜杠当成路径切掉（`10.0.0.0/24` → `10.0.0.0`），导致网段规则失效 → 先识别 CIDR 再处理路径。
+
+### Evidence
+
+| 项 | 结果 |
+| --- | --- |
+| 匹配 | `10.0.0.7` 命中 `/24`，`10.0.1.7` 不命中；`a.example.com` 命中 `.example.com`，`badexample.com` 不命中 |
+| 代理 | 名单内主机经代理 200；名单外 403（body 说明原因）；CONNECT 到名单外直接 403 |
+| 真实 codex | 名单含模型端点 → `codex exec` 正常返回；移出后 codex 后台请求被拦（决策 `chatgpt.com ✗ / api.github.com ✗`） |
+| deny 模式 | `--apply` 后 profile 出现 `workspace-write` + `network_access = false` |
+
 ## [0.7.0] — 2026-11-10
 
 对齐 dsh-purge 的 `update.js` 与 `rewind.js`：自更新 + 会话回退。

@@ -24,6 +24,8 @@ import * as drillProbes from "../lib/drill/probes.js";
 import * as uiServer from "../lib/ui/server.js";
 import * as session from "../lib/session.js";
 import * as updater from "../lib/update.js";
+import * as scope from "../lib/scope.js";
+import * as scopeProxy from "../lib/scope-proxy.js";
 
 const MODES = [
   "--status",
@@ -37,6 +39,12 @@ const MODES = [
   "--binary-revert",
   "--badge",
   "--ui",
+  "--scope",
+  "--scope-mode",
+  "--scope-add",
+  "--scope-rm",
+  "--scope-check",
+  "--scope-proxy",
   "--sessions",
   "--resume",
   "--fork",
@@ -89,6 +97,12 @@ function printHelp() {
   codex-purge --binary-patch --force 等长覆写二进制里的内置提示词（需备份+自检）
   codex-purge --binary-revert        从 .bak 还原原生二进制
   codex-purge --badge [--out f.svg]  生成状态卡（贴 README 用）
+  codex-purge --scope                看网段护栏（模式 / 名单 / 提示）
+  codex-purge --scope-mode <m>       open | deny | allowlist
+  codex-purge --scope-add <host>     加名单（精确域名 / .example.com / IPv4 / CIDR）
+  codex-purge --scope-rm <host>      删名单
+  codex-purge --scope-check <host>   单机判定（演练代理前的自检）
+  codex-purge --scope-proxy          起本地过滤代理（allowlist 模式用）
   codex-purge --sessions             列出可回退的会话（读 session_index.jsonl）
   codex-purge --resume --last        继续最近一次会话（透传给 codex resume）
   codex-purge --fork --session <id>  从指定会话分叉一份
@@ -145,6 +159,7 @@ function printHelp() {
   --session <id>        resume/fork 指定会话（可只写前缀）
   --last                resume/fork 用最近一次会话
   --limit <n>           --sessions 列出条数（默认 20）
+  --scope-port <n>      --scope-proxy 端口（0 = 随机）
   --force               装技能时允许覆盖 / 二进制改写
   --keep-instructions   revert 时保留指令层文件
 
@@ -187,6 +202,7 @@ async function main() {
     sessionId: argValue("--session") || undefined,
     last: has("--last"),
     limit: Number(argValue("--limit") || 20),
+    scopePort: Number(argValue("--scope-port") || 0),
   };
 
   switch (mode) {
@@ -523,6 +539,89 @@ async function main() {
       await new Promise((resolve) => {
         const stop = async () => {
           await handle.close();
+          resolve();
+        };
+        process.on("SIGINT", stop);
+        process.on("SIGTERM", stop);
+      });
+      return;
+    }
+
+    case "--scope": {
+      const home_ = home || paths.codexHome();
+      const sc = scope.readScope(home_);
+      if (opts.json) {
+        console.log(JSON.stringify({ ...sc, path: scope.scopePath(home_), profile_keys: scope.profileKeys(sc) }, null, 2));
+        return;
+      }
+      console.log(`codex-purge 网段护栏 — ${scope.describeScope(sc)}`);
+      console.log(`  文件 ${scope.scopePath(home_)}`);
+      if (sc.mode === "deny") console.log("  生效 重新 --apply 后写进 profile（network_access = false）");
+      if (sc.mode === "allowlist") console.log("  生效 codex-purge --scope-proxy 并导出打印出来的代理环境变量");
+      return;
+    }
+
+    case "--scope-mode": {
+      const mode = argValue("--scope-mode");
+      if (!mode) {
+        console.error(`用法：codex-purge --scope-mode <${scope.MODES.join("|")}>`);
+        process.exitCode = 2;
+        return;
+      }
+      const sc = scope.setMode(home || paths.codexHome(), mode);
+      console.log(`模式 → ${sc.mode}`);
+      for (const w of scope.warnings(sc)) console.log(`  注意 ${w}`);
+      return;
+    }
+
+    case "--scope-add":
+    case "--scope-rm": {
+      const host = argValue(mode);
+      if (!host) {
+        console.error(`用法：codex-purge ${mode} <host>`);
+        process.exitCode = 2;
+        return;
+      }
+      const home_ = home || paths.codexHome();
+      if (mode === "--scope-add") {
+        const sc = scope.addHost(home_, host);
+        console.log(`已加入 ${scope.normalizeHost(host)}（名单 ${sc.hosts.length} 条）`);
+      } else {
+        const r = scope.removeHost(home_, host);
+        console.log(r.removed ? `已移除（剩 ${r.scope.hosts.length} 条）` : "名单里没有这条");
+      }
+      return;
+    }
+
+    case "--scope-check": {
+      const host = argValue("--scope-check");
+      if (!host) {
+        console.error("用法：codex-purge --scope-check <host[:port]>");
+        process.exitCode = 2;
+        return;
+      }
+      const sc = scope.readScope(home || paths.codexHome());
+      const v = scope.verdict(sc, host);
+      console.log(`${host} → ${v.allowed ? "放行" : "拒绝"}（${v.reason}，模式 ${sc.mode}）`);
+      process.exitCode = v.allowed ? 0 : 1;
+      return;
+    }
+
+    case "--scope-proxy": {
+      const home_ = home || paths.codexHome();
+      const sc = scope.readScope(home_);
+      const proxy = await scopeProxy.startProxy({
+        home: home_,
+        port: opts.scopePort,
+        onDecision: (d) => console.log(`  ${d.allowed ? "✓" : "✗"} ${d.kind} ${d.host}:${d.port || "-"}  ${d.reason}`),
+      });
+      console.log(`codex-purge 过滤代理 — ${proxy.port}（模式 ${sc.mode}，名单 ${sc.hosts.length} 条）`);
+      console.log("把下面这些导出到跑 codex 的 shell：");
+      for (const [k, v] of Object.entries(scope.proxyEnv(proxy.port))) console.log(`  export ${k}=${v}`);
+      console.log("Ctrl+C 退出");
+      await new Promise((resolve) => {
+        const stop = async () => {
+          await proxy.close();
           resolve();
         };
         process.on("SIGINT", stop);

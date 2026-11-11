@@ -46,6 +46,9 @@ jobs:
       - name: update + session
         run: node scripts/update-session.mjs
 
+      - name: scope
+        run: node scripts/scope.mjs
+
   e2e:
     # 端到端验证需要真实 codex CLI：只在 ubuntu + 单一 node 版本跑，避免多平台噪声
     runs-on: ubuntu-latest

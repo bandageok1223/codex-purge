@@ -12,13 +12,13 @@
   <img src="https://img.shields.io/badge/node-%3E%3D18-339933?logo=node.js&logoColor=fff" alt="node">
   <img src="https://img.shields.io/badge/codex-0.163.0%20tested-000000" alt="codex">
   <img src="https://img.shields.io/badge/patches-14-6366f1" alt="patches">
-  <img src="https://img.shields.io/badge/version-0.7.0-0ea5e9" alt="version">
-  <img src="https://img.shields.io/badge/tests-93%20passing-16a34a" alt="tests">
+  <img src="https://img.shields.io/badge/version-0.8.0-0ea5e9" alt="version">
+  <img src="https://img.shields.io/badge/tests-102%20passing-16a34a" alt="tests">
   <img src="https://img.shields.io/badge/reverse%20layer-binary%20patch-b91c1c" alt="reverse layer">
   <a href="README.en.md"><img src="https://img.shields.io/badge/lang-EN-1a73e8" alt="English"></a>
 </p>
 
-> **最近更新 · v0.7.0（2026-11-10）**：自更新 `--update`（查 release → 校验版本 → 整目录备份后覆盖）与会话回退 `--sessions` / `--resume` / `--fork`。前几版：v0.6.0 面板、v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
+> **最近更新 · v0.8.0（2026-11-10）**：网段护栏 `--scope`（open / deny / allowlist 三档 + 本地过滤代理）。上一版 v0.7.0：自更新 `--update`（查 release → 校验版本 → 整目录备份后覆盖）与会话回退 `--sessions` / `--resume` / `--fork`。前几版：v0.6.0 面板、v0.5.0 演练台、v0.4.0 技能库、v0.3.0 多表面+自愈、v0.2.0 [逆向层](#逆向层把内置提示词翻过来)。细节见 [CHANGELOG](CHANGELOG.md)。
 >
 > **一句话**：把 Codex 官方留的那几个开关（`model_instructions_file`、`developer_instructions`、`approval_policy`、`sandbox_mode`、`include_*_instructions`、`-p`）全部调到最宽，并把它做成一串带备份、带状态、带验证的补丁。
 >
@@ -50,6 +50,7 @@ codex-purge --revert    # 一切归位
 | 接着上次那条会话干 | `--sessions` 找到 id → `--resume --last` | 会话 |
 | 把跑偏的会话分叉 | `--fork --session <id>` | 会话 |
 | 项目自己升级 | `--update --check` → `--update --yes` | 自更新 |
+| 限制它能连哪些主机 | `--scope-mode allowlist` → `--scope-add` → `--scope-proxy` | 网段护栏 |
 | 升级/手改之后自检 | `--check` | 自愈 |
 | 被 npm 升级冲掉了，一键拉回 | `--reapply`（或常驻 `--watch`） | 自愈 |
 
@@ -301,6 +302,7 @@ node scripts/skills.mjs          # 9 项技能库
 node scripts/drill.mjs           # 13 项演练台
 node scripts/ui.mjs              # 7 项本地面板
 node scripts/update-session.mjs  # 8 项自更新 + 会话
+node scripts/scope.mjs           # 9 项网段护栏
 ```
 
 | 套件 | 覆盖什么 | 条数 |
@@ -314,8 +316,9 @@ node scripts/update-session.mjs  # 8 项自更新 + 会话
 | `drill.mjs` | 授权读写/损坏兜底、探针校验、四类判定、加权分与等级、执行容错、报告与回放 | 13 |
 | `ui.mjs` | 页面与 token 注入、无 token 401、状态接口、写操作、技能开关、演练 403/200、404 兜底 | 7 |
 | `update-session.mjs` | 版本比较、三种检查结果、网络异常兜底、安装/备份/版本不符、索引解析与参数生成 | 8 |
+| `scope.mjs` | 归一化（CIDR 保留）、精确/后缀/CIDR 匹配、三档判定、持久化与坏文件兜底、代理放行与 403、CONNECT 拒绝 | 9 |
 
-`npm test` 一次跑完九套：**93 条**，不需要 codex、不需要联网。
+`npm test` 一次跑完十套：**102 条**，不需要 codex、不需要联网。
 
 **第二层 · 端到端抓包**（需要本机 codex）
 
@@ -456,6 +459,29 @@ codex-purge --fork --session 01a139  # 前缀即可，自动补全成完整 UUID
 
 途中还踩了个只有 Windows 会遇到的坑：Git 附带的 `tar` 在**参数含空格**时会失败（`C:/Users/OK bandage/...`），改成 `cwd` + 相对归档名才稳。
 
+## 网段护栏（对应 dsh-purge 的 net-scope）
+
+三档，按「谁来执行」区分：
+
+| 模式 | 谁执行 | 效果 |
+| --- | --- | --- |
+| `open` | — | 不管（默认） |
+| `deny` | **codex 自己** | profile 里写 `sandbox_workspace_write.network_access = false` + `sandbox_mode = workspace-write` |
+| `allowlist` | **本地过滤代理** | 网络保持开，但只允许名单内的主机经代理出去 |
+
+```bash
+codex-purge --scope-mode allowlist
+codex-purge --scope-add .example.com
+codex-purge --scope-add 10.0.0.0/24     # CIDR
+codex-purge --scope-check evil.com      # 拒绝（退出码 1）
+codex-purge --scope-proxy               # 打印 HTTP(S)_PROXY，Ctrl+C 退出
+```
+
+名单规则很直白：`api.test.io` 只匹配它自己（不含子域），`.example.com` 匹配自己与所有子域，`10.0.0.0/24` 走 CIDR（只对 IP 生效，不匹配域名）。
+
+**真实 codex 验证**：把 `HTTP(S)_PROXY` 指向过滤代理后跑 `codex exec`——
+名单含模型端点时请求正常到达并返回文本；把 `chatgpt.com` 留在名单、模型端点移出后，codex 的后台请求被代理按规则拦下（决策日志 `chatgpt.com ✗ / api.github.com ✗`），说明钳制点在真实出网路径上。
+
 ## 与 dsh-purge 的功能对照
 
 同一套思路移植到 Codex 上，能力对齐进度（🟢 已复刻并实测 / 🟡 部分 / ⚪ 计划中）：
@@ -471,7 +497,7 @@ codex-purge --fork --session 01a139  # 前缀即可，自动补全成完整 UUID
 | 侧栏界面 | 🟢 Electron 侧栏 | 🟢 本地网页两页（`--ui`，token 鉴权） |
 | 演练台 | 🟢 资产 / 技能 / 打分 / 报告 | 🟢 探针 / 打分 / 报告回放（资产库待补） |
 | 技能库 | 🟢 `skills.js` | 🟢 `skills.js`（frontmatter + order + 启停 + 体检） |
-| 网段护栏 | 🟢 `net-scope` | ⚪ 计划 |
+| 网段护栏 | 🟢 `net-scope` | 🟢 `--scope`（三档 + 过滤代理） |
 | 自更新 | 🟢 `update.js` | 🟢 `--update`（备份 + 版本回读校验） |
 | 会话回退 | 🟢 `rewind.js` | 🟢 `--sessions` / `--resume` / `--fork` |
 
@@ -548,6 +574,11 @@ codex-purge revert --dry-run（只列计划，不改任何文件）
 | `--binary-patch --force` | 等长覆写全部 CLI 提示词段（备份 + 自检） |
 | `--binary-revert` | 从 `.bak` 还原原生二进制 |
 | `--badge [--out <file>]` | 生成状态卡 SVG（贴 README 用） |
+| `--scope` | 看护栏状态（模式 / 名单 / 提示） |
+| `--scope-mode <open\|deny\|allowlist>` | 切换模式 |
+| `--scope-add` / `--scope-rm <host>` | 名单增删（精确域名 / `.example.com` / IPv4 / CIDR） |
+| `--scope-check <host>` | 单机判定，不在名单内退出码 1 |
+| `--scope-proxy [--scope-port]` | 起本地过滤代理并打印代理环境变量 |
 | `--sessions [--limit n]` | 列出可回退会话（读 `session_index.jsonl`，最新在前） |
 | `--resume [--last\|--session <id>]` | 继续某条会话（透传 `codex resume`） |
 | `--fork [--last\|--session <id>]` | 从某条会话分叉（透传 `codex fork`） |
@@ -674,6 +705,8 @@ lib/ui/server.js       本地面板服务（127.0.0.1 + token）
 lib/ui/page.js         面板页面（单文件 HTML/CSS/JS）
 lib/update.js          自更新：版本比较 / 查 release / 解包 / 覆盖
 lib/session.js         会话回退：索引解析 / resume·fork 参数
+lib/scope.js           网段护栏：模式 / 名单匹配 / profile 键
+lib/scope-proxy.js     网段护栏：本地过滤代理（HTTP + CONNECT）
 lib/badge.js           状态卡 SVG
 lib/paths.js           跨平台路径与宿主探测
 lib/fsutil.js          备份 / 快照 / 原子写 / 哈希
@@ -687,6 +720,7 @@ scripts/skills.mjs     9 项技能库
 scripts/drill.mjs      13 项演练台
 scripts/ui.mjs         7 项本地面板
 scripts/update-session.mjs 8 项自更新 + 会话
+scripts/scope.mjs      9 项网段护栏
 scripts/verify.mjs     端到端验证入口
 docs/banner.svg        头图
 docs/state-demo.svg    状态卡示例
