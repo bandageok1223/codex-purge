@@ -14,3 +14,4 @@ out/
 credentials.json
 # 本机状态卡（由 codex-purge --badge 生成，不入库）
 docs/state.svg
+*-port.txt
