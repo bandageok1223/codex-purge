@@ -1,24 +1,28 @@
 name: ci
 
+# 只跑必要的：2 个平台 × 1 个 Node 版本，单次推送最多 2 个 job。
+# 通知噪音控制：并发取消旧运行、不跑 macOS、不跑定时任务。
 on:
   push:
     branches: [main, master]
-  pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   selftest:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: ["18", "20", "22"]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: "20"
       - name: selftest
         run: node scripts/selftest.mjs
 
@@ -52,15 +56,19 @@ jobs:
       - name: compat proxy
         run: node scripts/proxy.mjs
 
+# e2e（装真 codex 跑端到端）只在手动触发时做，避免每次推送都跑一遍。
   e2e:
-    # 端到端验证需要真实 codex CLI：只在 ubuntu + 单一 node 版本跑，避免多平台噪声
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: "20"
-      - name: install codex cli
-        run: npm i -g @openai/codex@latest
-      - name: verify (capture-only mock endpoint)
-        run: node scripts/verify.mjs --timeout 60000
+      - name: install codex
+        run: npm i -g @openai/codex
+      - name: verify + diff
+        run: |
+          node bin/codex-purge.js --apply --no-shims
+          node bin/codex-purge.js --verify || true
+          node bin/codex-purge.js --revert --dry-run

@@ -1,15 +1,4 @@
 version: 2
-updates:
-  - package-ecosystem: npm
-    directory: "/"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 3
-    commit-message:
-      prefix: "chore(deps)"
-  - package-ecosystem: github-actions
-    directory: "/"
-    schedule:
-      interval: monthly
-    commit-message:
-      prefix: "chore(ci)"
+# 关闭自动 PR（它们会额外触发 CI 并产生大量通知）。
+# 需要时手动执行：Settings → Code security → Dependabot 查看告警。
+updates: []

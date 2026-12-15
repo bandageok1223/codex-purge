@@ -4,8 +4,6 @@ name: upstream-watch
 # 失败就开 issue（已有同名 issue 则追加评论），不需要人盯着 npm。
 
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:
